@@ -7,6 +7,7 @@ const RED := Color(0.6, 0.15, 0.08)
 const GREEN := Color(0.2, 0.42, 0.15)
 
 const Settler := preload("res://scripts/settler.gd")
+const Icons := preload("res://scripts/icons.gd")
 
 var world: Node
 var top_label: RichTextLabel
@@ -26,6 +27,13 @@ var digest: PanelContainer
 var digest_text: RichTextLabel
 var objectives_label: RichTextLabel
 var tool_buttons := {}
+var stock_labels := {}
+var dock_panel: PanelContainer
+var dock_pages := {}
+var dock_tabs := {}
+var people_box: VBoxContainer
+var ship_button: Button
+var soil_button: Button
 var help: PanelContainer
 var refresh := 0.0
 
@@ -36,7 +44,7 @@ func _ready() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
-	# top bar
+	# top bar: date and clock, stock with icons, speed
 	var top := _panel()
 	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	top.offset_left = 10
@@ -47,9 +55,26 @@ func _ready() -> void:
 	th.add_theme_constant_override("separation", 14)
 	top.add_child(th)
 	top_label = _rich(false)
-	top_label.custom_minimum_size = Vector2(560, 26)
-	top_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_label.custom_minimum_size = Vector2(420, 26)
 	th.add_child(top_label)
+	for k in ["food", "wood", "firewood", "furs"]:
+		var icon := TextureRect.new()
+		icon.texture = Icons.get_icon(k, 32)
+		icon.custom_minimum_size = Vector2(24, 24)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.tooltip_text = k.capitalize()
+		th.add_child(icon)
+		var l := Label.new()
+		l.add_theme_color_override("font_color", INK)
+		l.add_theme_font_size_override("font_size", 18)
+		l.custom_minimum_size = Vector2(44, 0)
+		l.tooltip_text = k.capitalize()
+		th.add_child(l)
+		stock_labels[k] = l
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	th.add_child(spacer)
 	var labels := ["II", "1x", "2x", "3x", "6x", "12x"]
 	for i in labels.size():
 		var b := Button.new()
@@ -76,36 +101,7 @@ func _ready() -> void:
 	objectives_label.custom_minimum_size = Vector2(320, 0)
 	gv.add_child(objectives_label)
 
-	# build tools, left side
-	var bp := _panel()
-	bp.set_anchors_preset(Control.PRESET_CENTER_LEFT)
-	bp.offset_left = 10
-	bp.offset_top = 20
-	root.add_child(bp)
-	var bv := VBoxContainer.new()
-	bp.add_child(bv)
-	var bt := Label.new()
-	bt.text = "Build and mark"
-	bt.add_theme_color_override("font_color", INK)
-	bv.add_child(bt)
-	var tools := [["tent", "Tent  (sleeps 2)"], ["fire", "Fire pit"], ["cabin", "Log cabin  (16 wood)"],
-		["field", "Field  (farmers only)"], ["chop", "Mark trees to chop"], ["unchop", "Unmark trees"]]
-	for t in tools:
-		var b := Button.new()
-		b.text = t[1]
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		var key: String = t[0]
-		b.pressed.connect(func(): world.set_tool(key))
-		bv.add_child(b)
-		tool_buttons[key] = b
-	var pb := Button.new()
-	pb.text = "Work priorities  (P)"
-	pb.pressed.connect(toggle_priorities)
-	bv.add_child(pb)
-	var hb := Button.new()
-	hb.text = "Controls  (H)"
-	hb.pressed.connect(func(): help.visible = not help.visible)
-	bv.add_child(hb)
+	_build_dock(root)
 
 	# inspector, right side
 	inspector = _panel()
@@ -121,8 +117,9 @@ func _ready() -> void:
 
 	# message feed, bottom left
 	feed = VBoxContainer.new()
-	feed.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	feed.offset_left = 12
+	feed.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	feed.offset_left = -640
+	feed.offset_right = -12
 	feed.offset_top = -260
 	feed.offset_bottom = -40
 	feed.custom_minimum_size = Vector2(620, 220)
@@ -182,8 +179,13 @@ func _process(delta: float) -> void:
 	refresh = 0.0
 	var temp := Game.temperature()
 	var night := " · Night" if Game.is_night() else ""
-	top_label.text = "[b]%s[/b] · %s%s · %d°C      Food [b]%d[/b] · Wood [b]%d[/b] · Firewood [b]%d[/b] · Furs [b]%d[/b]" % [
-		Game.date_string(), Game.clock_string(), night, roundi(temp), Game.stock.food, Game.stock.wood, Game.stock.firewood, Game.stock.furs]
+	top_label.text = "[b]%s[/b] · %s%s · %d°C" % [Game.date_string(), Game.clock_string(), night, roundi(temp)]
+	for k in stock_labels:
+		stock_labels[k].text = str(Game.stock.get(k, 0))
+	if ship_button:
+		ship_button.visible = world.ship != null and world.ship_wreck == null
+	if dock_pages.has("People") and dock_pages["People"].visible:
+		_refresh_people()
 	var fg := Game.food_goal()
 	var wg := Game.firewood_goal()
 	var days_left := Game.FIRST_FROST_DAY - Game.day
@@ -252,7 +254,12 @@ func _bar(v: float) -> String:
 func _settler_text(s: Node) -> String:
 	var d: Dictionary = s.data
 	var t := "[font_size=19][b]%s[/b][/font_size]\n" % d["name"]
-	t += "Skills: %s, %s · Trait: %s\n[i]%s[/i]\n\n" % [d["skills"][0], d["skills"][1], d["trait"], Game.TRAITS[d["trait"]]]
+	t += "Trait: %s · [i]%s[/i]\nMain job: %s\n" % [d["trait"], Game.TRAITS[d["trait"]], d.get("job", "") if d.get("job", "") != "" else "auto (best skills)"]
+	var lv: Dictionary = d["levels"]
+	var sk := []
+	for k in Game.SKILLS:
+		sk.append(("[b]%s %d[/b]" if lv[k] >= 9 else "%s %d") % [k, lv[k]])
+	t += "Skills (1-20): %s\n\n" % ", ".join(sk)
 	t += "[b]Now:[/b] %s\n" % s.activity
 	if s.injured_hours > 0:
 		t += "[color=#a02010]Injured: working slowly for %d more hours[/color]\n" % int(s.injured_hours)
@@ -331,9 +338,6 @@ func _rebuild_priorities() -> void:
 			b.set_meta("wt", wt)
 			b.pressed.connect(func():
 				var p: int = s.priorities[wt]
-				if wt == "Farm" and not s.has_skill("Farming"):
-					Game.post("%s doesn't know how to farm. Knowledge lives in people." % s.data["name"], "warn")
-					return
 				s.priorities[wt] = (p + 1) % 5
 				_refresh_priorities())
 			prio_grid.add_child(b)
@@ -457,8 +461,10 @@ Your settlers have rowed the supplies ashore. Get them through their first night
 [b]Time[/b]  Space pauses · 1 to 5 set the speed
 [b]Select[/b]  Left-click a settler or object to see what it is doing and why
 [b]Orders[/b]  With a settler selected, right-click a tree, deer, crate, blueprint or the ground. Direct orders cost them a little mood.
-[b]Build[/b]  Pick a building on the left, click to place (Shift for several, R to rotate). Builders bring wood and put it up.
-[b]Work[/b]  Settlers choose jobs from their priorities (P). Skilled work is faster; only farmers can farm.
+[b]Build[/b]  Open Build at the bottom left, pick a building, click to place (Shift for several, R to rotate). Red means it can't go there.
+[b]Zones[/b]  Paint areas to chop, harvest berries or replant. Toggle the soil map for farming.
+[b]People[/b]  Give each settler a main job. Anyone can do anything; skill (1 to 20) grows with practice.
+The ship is yours: break it up for timber from the Build menu if you need wood.
 
 Fog of war: the land beyond what your people have seen is still the navigator's chart. Walk it back by scouting.
 Press H to close this."""
@@ -473,3 +479,173 @@ Press H to close this."""
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event.pressed and not event.echo and event.keycode == KEY_H:
 		help.visible = not help.visible
+
+
+# ------------------------------------------------------------------ bottom dock: Build / Zones / People
+
+func _build_dock(root: Control) -> void:
+	var dock := VBoxContainer.new()
+	dock.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	dock.offset_left = 10
+	dock.offset_bottom = -10
+	dock.offset_top = -10
+	dock.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	dock.alignment = BoxContainer.ALIGNMENT_END
+	root.add_child(dock)
+	dock_panel = _panel()
+	dock_panel.visible = false
+	dock.add_child(dock_panel)
+	var pages := VBoxContainer.new()
+	dock_panel.add_child(pages)
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 6)
+	dock.add_child(tabs)
+	for name in ["Build", "Zones", "People"]:
+		var b := Button.new()
+		b.text = name
+		b.toggle_mode = true
+		b.custom_minimum_size = Vector2(96, 36)
+		b.pressed.connect(func(): _open_tab(name))
+		tabs.add_child(b)
+		dock_tabs[name] = b
+		var page := VBoxContainer.new()
+		page.visible = false
+		page.add_theme_constant_override("separation", 4)
+		pages.add_child(page)
+		dock_pages[name] = page
+	var hb := Button.new()
+	hb.text = "Help (H)"
+	hb.custom_minimum_size = Vector2(80, 36)
+	hb.pressed.connect(func(): help.visible = not help.visible)
+	tabs.add_child(hb)
+
+	# Build
+	var bp: VBoxContainer = dock_pages["Build"]
+	bp.add_child(_heading("Buildings (click, then place; Shift places several; R rotates)"))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	bp.add_child(grid)
+	var items := [["tent", "Tent", "Sleeps 2. A little warmer than the open."],
+		["fire", "Fire pit", "Warms anyone within about 7 m. Burns firewood at night."],
+		["cabin", "Log cabin", "Sleeps 4 and keeps them properly warm."],
+		["field", "Field", "8 by 8 m. Yield depends on the soil (shown while placing) and the farmer's skill."],
+		["warehouse", "Warehouse", "Keeps up to 120 food from spoiling."],
+		["woodshed", "Woodshed", "Keeps up to 60 firewood dry in storms."],
+		["rack", "Drying rack", "Each deer gives 2 more food."],
+		["well", "Well", "Clean water nearby: a small mood boost for everyone."]]
+	for it in items:
+		var key: String = it[0]
+		var c: Dictionary = world.COSTS[key]
+		var b := Button.new()
+		b.icon = Icons.get_icon("wood" if c["wood"] > 0 else "hours", 32)
+		b.expand_icon = false
+		b.add_theme_constant_override("icon_max_width", 22)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.text = "%s   %s" % [it[1], ("%d wood · %sh" % [c["wood"], str(c["hours"]).trim_suffix(".0")]) if c["wood"] > 0 else ("%sh" % str(c["hours"]).trim_suffix(".0"))]
+		b.tooltip_text = "%s\nCost: %s" % [it[2], world.cost_text(key)]
+		b.custom_minimum_size = Vector2(230, 34)
+		b.pressed.connect(func(): world.set_tool(key))
+		grid.add_child(b)
+		tool_buttons[key] = b
+	ship_button = Button.new()
+	ship_button.text = "Break up the ship for timber (about 45 logs)"
+	ship_button.icon = Icons.get_icon("wood", 32)
+	ship_button.add_theme_constant_override("icon_max_width", 22)
+	ship_button.pressed.connect(func(): world.break_up_ship())
+	bp.add_child(ship_button)
+
+	# Zones
+	var zp: VBoxContainer = dock_pages["Zones"]
+	zp.add_child(_heading("Paint zones (drag on the map; right-click to stop)"))
+	for z in [["chop", "Chop trees"], ["harvest", "Harvest berries"], ["replant", "Replant trees"], ["unchop", "Unmark trees"], ["clear", "Clear marks"]]:
+		var key: String = z[0]
+		var b := Button.new()
+		b.text = z[1]
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size = Vector2(220, 32)
+		b.pressed.connect(func(): world.set_tool(key))
+		zp.add_child(b)
+	soil_button = Button.new()
+	soil_button.text = "Show soil fertility"
+	soil_button.toggle_mode = true
+	soil_button.icon = Icons.get_icon("soil", 32)
+	soil_button.add_theme_constant_override("icon_max_width", 22)
+	soil_button.toggled.connect(func(on): world.toggle_soil(on))
+	zp.add_child(soil_button)
+	var legend := _rich(true)
+	legend.custom_minimum_size = Vector2(300, 0)
+	legend.text = "[color=#2f7020]■[/color] rich  [color=#c0a030]■[/color] good  [color=#b05030]■[/color] poor. Rich bottom land by the stream floods in spring and can get blight; hilltops and dry ground are thin."
+	zp.add_child(legend)
+
+	# People
+	var pp: VBoxContainer = dock_pages["People"]
+	pp.add_child(_heading("Main jobs: a settler does their main job first and anything else when it's done"))
+	people_box = VBoxContainer.new()
+	pp.add_child(people_box)
+	var pb := Button.new()
+	pb.text = "Fine-tune priorities (P)"
+	pb.pressed.connect(toggle_priorities)
+	pp.add_child(pb)
+
+
+func _heading(t: String) -> Label:
+	var l := Label.new()
+	l.text = t
+	l.add_theme_color_override("font_color", INK)
+	return l
+
+
+func _open_tab(name: String) -> void:
+	var was: bool = dock_pages[name].visible
+	for k in dock_pages:
+		dock_pages[k].visible = false
+		dock_tabs[k].set_pressed_no_signal(false)
+	if not was:
+		dock_pages[name].visible = true
+		dock_tabs[name].set_pressed_no_signal(true)
+		if name == "People":
+			_rebuild_people()
+	dock_panel.visible = not was
+
+
+func _rebuild_people() -> void:
+	for c in people_box.get_children():
+		c.free()
+	var jobs := ["Auto (best skills)"] + Settler.JOBS.keys()
+	for s in world.settlers:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		people_box.add_child(row)
+		var nb := Button.new()
+		nb.flat = true
+		nb.custom_minimum_size = Vector2(170, 0)
+		nb.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		nb.text = s.data["name"]
+		nb.add_theme_color_override("font_color", INK)
+		nb.pressed.connect(func(): world.select(s); world.cam.follow = s)
+		row.add_child(nb)
+		var ob := OptionButton.new()
+		for j in jobs:
+			ob.add_item(j)
+		var cur: String = s.data.get("job", "")
+		ob.select(0 if cur == "" else jobs.find(cur))
+		ob.custom_minimum_size = Vector2(160, 0)
+		ob.item_selected.connect(func(i):
+			s.set_main_job("" if i == 0 else jobs[i])
+			s.cancel_task())
+		row.add_child(ob)
+		var info := Label.new()
+		info.add_theme_color_override("font_color", INK)
+		info.set_meta("s", s)
+		row.add_child(info)
+	_refresh_people()
+
+
+func _refresh_people() -> void:
+	for row in people_box.get_children():
+		var info: Label = row.get_child(2)
+		var s = info.get_meta("s")
+		var lv: Dictionary = s.data["levels"]
+		var best := Game.SKILLS.duplicate()
+		best.sort_custom(func(a, b): return lv[a] > lv[b])
+		info.text = "mood %d · %s %d, %s %d" % [s.mood(), best[0], lv[best[0]], best[1], lv[best[1]]]

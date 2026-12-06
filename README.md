@@ -21,8 +21,25 @@ nights, and prepare for the first winter. All art is placeholder (primitive shap
    the stockpile. Hunters track deer, foragers pick berries, the farmer sows a field (only settlers
    with Farming can). Builders carry wood to the cabin blueprint and put it up.
 6. **Friction.** The first cabin causes a quarrel over who gets it. Let them sort it out, or step in.
-7. **The ship leaves** (day 8) with a letter: lay in four months of food and firewood before the
-   first frost (day 14). A storm or an injury adds a scare. On day 14 you get a verdict.
+7. **The ship is yours.** Keep it at anchor or break it up for about 45 logs. On day 3 a letter
+   from the homeland says the Company's ship calls in autumn. Lay in four months of food and
+   firewood before the first frost (day 14). A storm or an injury adds a scare. On day 14 you get a verdict.
+
+### Round 2 additions
+
+- **Skills 1 to 20.** Everyone can do every job; skill sets speed and quality and grows with practice.
+  Each settler starts mostly balanced with two stronger areas. Pick a **main job** in the People tab.
+- **Level buildings on foundations.** On a slope a building sits level on a foundation that reaches
+  down to the ground; past 2.2 m of fall it can't be placed. The ghost turns red and says why.
+- **Construction stages.** A placed building starts as staked-out dirt, scaffolding goes up, and
+  parts appear bottom-up as builders work.
+- **Soil fertility.** Shown while placing a field (or toggle it in Zones). Rich bottom land by the
+  stream floods in spring and can get blight; hilltops and dry ground are thin.
+- **New buildings:** warehouse (stops food spoiling), woodshed (keeps firewood dry), drying rack
+  (more food per deer), well (mood).
+- **Zones:** chop, harvest berries, replant saplings, unmark, clear.
+- **Detail pass, all generated in code:** merged-mesh trees with swaying painterly leaves, grass,
+  rocks, foam and shallows along the shore, log-built cabins, a rigged ship, jointed settlers.
 
 ### Controls
 
@@ -39,6 +56,7 @@ nights, and prepare for the first winter. All art is placeholder (primitive shap
 | Rotate a building before placing | R |
 | Place several buildings | Shift + click |
 | Help | H |
+| Build / Zones / People menus | Tabs at the bottom left |
 
 ## What the prototype is testing
 

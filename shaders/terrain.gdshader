@@ -9,6 +9,8 @@ uniform float paper_height = 0.6;
 uniform vec3 paper_color : source_color = vec3(0.9, 0.84, 0.68);
 uniform vec3 ink_color : source_color = vec3(0.3, 0.21, 0.12);
 uniform sampler2D brush_noise : repeat_enable, filter_linear;
+uniform sampler2D fert_tex : filter_linear;
+uniform float fert_show = 0.0;
 
 varying float true_h;
 varying float reveal;
@@ -41,6 +43,10 @@ void fragment() {
 	float edge_n = (n2 - 0.5) * 0.25;
 	float rv = smoothstep(0.42, 0.58, r + edge_n);
 	float border = (1.0 - smoothstep(0.0, 0.08, abs(r + edge_n - 0.5)));
+	// wet sand along the waterline
+	land *= mix(0.78, 1.0, smoothstep(0.15, 0.9, true_h));
+	vec3 fert = texture(fert_tex, wpos / world_size).rgb;
+	land = mix(land, fert, fert_show * 0.6);
 	vec3 col = mix(paper, land, rv);
 	col = mix(col, ink_color, border * 0.55);
 	ALBEDO = col;

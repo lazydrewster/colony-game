@@ -122,8 +122,12 @@ func _build_ui() -> void:
 	for i in Game.roster.size():
 		var s: Dictionary = Game.roster[i]
 		var cb := CheckBox.new()
-		cb.text = "%s   ·   %s, %s   ·   %s" % [s["name"], s["skills"][0], s["skills"][1], s["trait"]]
-		cb.tooltip_text = Game.TRAITS[s["trait"]]
+		var lv: Dictionary = s["levels"]
+		cb.text = "%s   ·   %s %d, %s %d   ·   %s" % [s["name"], s["skills"][0], lv[s["skills"][0]], s["skills"][1], lv[s["skills"][1]], s["trait"]]
+		var all := []
+		for sk in Game.SKILLS:
+			all.append("%s %d" % [sk, lv[sk]])
+		cb.tooltip_text = "%s\nSkills (1-20): %s" % [Game.TRAITS[s["trait"]], ", ".join(all)]
 		cb.add_theme_color_override("font_color", INK)
 		cb.add_theme_color_override("font_hover_color", INK)
 		cb.add_theme_color_override("font_pressed_color", Color(0.45, 0.12, 0.08))
@@ -142,7 +146,7 @@ func _build_ui() -> void:
 	auto.pressed.connect(_auto_pick)
 	h.add_child(auto)
 	var tip := Label.new()
-	tip.text = "Tip: you will want at least one farmer, a builder, a woodcutter, a hunter and a scout.\nSkills live in people: lose your only farmer and nobody knows how to farm."
+	tip.text = "Anyone can do any job, but skill (1 to 20) sets how fast and how well. Skills grow with practice.\nA good crew has a strong farmer, builder, woodcutter, hunter and scout. Hover a name for all their skills."
 	tip.add_theme_color_override("font_color", INK_LIGHT.lerp(INK, 0.5))
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD
 	v.add_child(tip)
@@ -172,7 +176,7 @@ func _auto_pick() -> void:
 	var picked := {}
 	for skill in need:
 		for i in Game.roster.size():
-			if not picked.has(i) and skill in Game.roster[i]["skills"]:
+			if not picked.has(i) and Game.roster[i]["skills"][0] == skill:
 				picked[i] = true
 				break
 	var i := 0

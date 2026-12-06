@@ -107,6 +107,39 @@ func in_stream(x: float, z: float) -> bool:
 	return absf(z - stream_z[clampi(int(x), 0, SIZE)]) < 2.2
 
 
+func fertility(x: float, z: float) -> float:
+	## Soil quality, about 0.2 to 1.6: rich by the stream and on low flats, thin on
+	## hilltops, slopes, sand and dry exposed ground. The site's archetype scales it.
+	var h := height_at(x, z)
+	var f := 1.0
+	f -= smoothstep(4.0, 11.0, h) * 0.45
+	f -= clampf(slope_at(x, z) * 0.6, 0.0, 0.5)
+	if x > coast_x[clampi(int(z), 0, SIZE)]:
+		var ds := absf(z - stream_z[clampi(int(x), 0, SIZE)])
+		f += 0.5 * clampf(1.0 - ds / 16.0, 0.0, 1.0)
+	f -= (1.0 - smoothstep(1.2, 2.4, h)) * 0.6
+	f += detail.get_noise_2d(x * 0.4 + 300.0, z * 0.4) * 0.35
+	f *= float(arche["fertile"])
+	return clampf(f, 0.15, 1.6)
+
+
+func near_stream(x: float, z: float, r: float) -> bool:
+	return x > coast_x[clampi(int(z), 0, SIZE)] and absf(z - stream_z[clampi(int(x), 0, SIZE)]) < r
+
+
+func fertility_image() -> Image:
+	var img := Image.create(SIZE / 2, SIZE / 2, false, Image.FORMAT_RGB8)
+	var poor := Color(0.75, 0.35, 0.2)
+	var mid := Color(0.85, 0.75, 0.3)
+	var rich := Color(0.2, 0.55, 0.15)
+	for j in SIZE / 2:
+		for i in SIZE / 2:
+			var f := fertility(i * 2.0, j * 2.0)
+			var c := poor.lerp(mid, clampf(f / 0.9, 0, 1)) if f < 0.9 else mid.lerp(rich, clampf((f - 0.9) / 0.6, 0, 1))
+			img.set_pixel(i, j, c)
+	return img
+
+
 func ground_color(x: float, z: float) -> Color:
 	var h := height_at(x, z)
 	var sl := slope_at(x, z)

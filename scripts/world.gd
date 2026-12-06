@@ -26,7 +26,7 @@ var structures: Array = []
 var landmarks: Array = []
 var stockpile: E.StructureObj
 var ship: Node3D
-var ship_leaving := false
+var ship_wreck: Node = null
 
 var sun: DirectionalLight3D
 var env: Environment
@@ -44,8 +44,9 @@ var autoplay_log_day := 0
 var events_done := {}
 var visibility_timer := 0.0
 var objectives := {}
+var ghost_info := {}
 var shots_dir := ""
-const SHOTS := [[1, 9, "landfall", 70.0], [1, 15, "camp_close", 22.0], [1, 23, "first_night", 30.0],
+const SHOTS := [[1, 9, "landfall", 70.0], [1, 11, "building", 26.0], [1, 15, "camp_close", 14.0], [1, 23, "first_night", 30.0],
 	[3, 12, "day3", 55.0], [6, 10, "day6_wide", 120.0], [9, 14, "day9", 40.0], [12, 19, "dusk", 35.0]]
 
 
@@ -57,6 +58,7 @@ func _ready() -> void:
 	_build_environment()
 	_build_terrain()
 	_build_fog()
+	_build_grass()
 	_scatter()
 	_place_start()
 	cam = CameraRig.new()
@@ -145,6 +147,7 @@ func _build_terrain() -> void:
 	var bn := _brush_noise()
 	terrain_mat.set_shader_parameter("brush_noise", bn)
 	mi.material_override = terrain_mat
+	terrain_mat.set_shader_parameter("fert_tex", ImageTexture.create_from_image(terrain.fertility_image()))
 	add_child(mi)
 	var water_mat := ShaderMaterial.new()
 	water_mat.shader = load("res://shaders/water.gdshader")
@@ -156,7 +159,11 @@ func _build_terrain() -> void:
 	pm.subdivide_width = 60
 	sea.mesh = pm
 	sea.position = Vector3(Terrain.SIZE * 0.5 - 300, 0.0, Terrain.SIZE * 0.5)
-	sea.material_override = water_mat
+	var sea_mat: ShaderMaterial = water_mat.duplicate()
+	sea_mat.set_shader_parameter("use_shore", 1.0)
+	sea_mat.set_shader_parameter("world_size", float(Terrain.SIZE))
+	sea_mat.set_shader_parameter("height_tex", ImageTexture.create_from_image(_height_image()))
+	sea.material_override = sea_mat
 	add_child(sea)
 	var stream := MeshInstance3D.new()
 	stream.mesh = terrain.build_stream_mesh()
@@ -173,6 +180,46 @@ func _build_terrain() -> void:
 	paper.position = Vector3(Terrain.SIZE * 0.5 + 600 + Terrain.SIZE * 0.5 - 2, 0.55, Terrain.SIZE * 0.5)
 	paper.material_override = M.mat(Color(0.88, 0.82, 0.66))
 	add_child(paper)
+
+
+func _height_image() -> Image:
+	var img := Image.create(Terrain.SIZE, Terrain.SIZE, false, Image.FORMAT_RF)
+	for z in Terrain.SIZE:
+		for x in Terrain.SIZE:
+			img.set_pixel(x, z, Color(terrain.heights[z * Terrain.N + x], 0, 0))
+	return img
+
+
+func _build_grass() -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = M.grass_tuft()
+	var xforms := []
+	var dens: float = 0.7 if Game.site["kind"] in ["cliff", "flats", "bay"] else 0.45
+	for i in int(42000 * dens):
+		var x := rng.randf_range(1, Terrain.SIZE - 1)
+		var z := rng.randf_range(1, Terrain.SIZE - 1)
+		var h := terrain.height_at(x, z)
+		if h < 1.7 or terrain.in_stream(x, z) or terrain.slope_at(x, z) > 0.7:
+			continue
+		var s := rng.randf_range(0.7, 1.4)
+		var t := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.8, 1.3), s)), Vector3(x, h - 0.03, z))
+		xforms.append([t, Color(1, 1, 1).lerp(Color(1.2, 1.1, 0.7), rng.randf() * 0.6)])
+	mm.instance_count = xforms.size()
+	for i in xforms.size():
+		mm.set_instance_transform(i, xforms[i][0])
+		mm.set_instance_color(i, xforms[i][1])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	var gm := ShaderMaterial.new()
+	gm.shader = load("res://shaders/grass.gdshader")
+	gm.set_shader_parameter("fog_tex", fog_tex)
+	gm.set_shader_parameter("noise", M.noise_tex())
+	gm.set_shader_parameter("world_size", float(Terrain.SIZE))
+	mmi.material_override = gm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mmi)
 
 
 func _build_fog() -> void:
@@ -276,10 +323,34 @@ func _scatter() -> void:
 		var p := _rand_land(4.0, 2.0)
 		if p == Vector3.INF:
 			continue
-		var r := M.part(M.sphere(rng.randf_range(0.4, 1.4), 7), Color(0.55, 0.53, 0.5), p, self)
-		r.scale = Vector3(1.0, rng.randf_range(0.5, 0.9), rng.randf_range(0.8, 1.3))
+		var r := MeshInstance3D.new()
+		r.mesh = M.rock_mesh(rng.randi() % 6)
+		r.position = p - Vector3(0, 0.2, 0)
+		var rs := rng.randf_range(0.4, 1.4)
+		r.scale = Vector3(rs, rs * rng.randf_range(0.5, 0.9), rs * rng.randf_range(0.8, 1.3))
+		add_child(r)
 		r.rotation.y = rng.randf() * TAU
 		r.set_meta("decor", true)
+	# shoreline: boulders and driftwood along the tide line
+	for z in range(4, Terrain.SIZE - 4, 3):
+		var x: float = terrain.coast_x[z] + rng.randf_range(-1.0, 3.0)
+		if absf(z - terrain.landing.z) < 10.0:
+			continue
+		var roll := rng.randf()
+		if roll < 0.25:
+			var r := MeshInstance3D.new()
+			r.mesh = M.rock_mesh(rng.randi() % 6)
+			var rs := rng.randf_range(0.3, 1.1)
+			r.scale = Vector3(rs, rs * 0.6, rs)
+			r.position = Vector3(x, terrain.height_at(x, z) - 0.1, z + rng.randf_range(-1, 1))
+			r.rotation.y = rng.randf() * TAU
+			r.set_meta("decor", true)
+			add_child(r)
+		elif roll < 0.33:
+			var dw := M.part(M.cyl(0.08, 0.12, rng.randf_range(1.0, 2.4), 6), Color(0.72, 0.66, 0.58), Vector3(x + 1.0, maxf(terrain.height_at(x + 1.0, z), 0.0) + 0.06, z), self)
+			dw.rotation = Vector3(PI / 2, rng.randf() * TAU, 0)
+			dw.rotation = Vector3(0, rng.randf() * TAU, PI / 2)
+			dw.set_meta("decor", true)
 	# landmarks: rewards for walking back the fog
 	var kinds := ["oak", "salt", "spire", "wolf"]
 	for k in kinds:
@@ -334,13 +405,7 @@ func _place_start() -> void:
 	for i in 2:
 		spawn_item("bundle", _ground(L + Vector3(rng.randf_range(-2, 1), 0, rng.randf_range(-5, 5))))
 	# the ship at anchor
-	ship = Node3D.new()
-	M.part(M.box(Vector3(12, 2.4, 3.6)), Color(0.4, 0.28, 0.18), Vector3(0, 0.6, 0), ship)
-	M.part(M.prism(3.6, 3.0, 2.4), Color(0.4, 0.28, 0.18), Vector3(7.2, 0.9, 0), ship).rotation = Vector3(0, PI / 2, -PI / 2)
-	M.part(M.cyl(0.15, 0.2, 12.0), Color(0.3, 0.22, 0.15), Vector3(-1, 7, 0), ship)
-	M.part(M.cyl(0.12, 0.16, 9.0), Color(0.3, 0.22, 0.15), Vector3(3.5, 5.5, 0), ship)
-	M.part(M.box(Vector3(0.1, 6.0, 4.5)), Color(0.92, 0.88, 0.78), Vector3(-1, 7.5, 0), ship).rotation.y = PI / 2
-	M.part(M.box(Vector3(0.1, 4.5, 3.5)), Color(0.92, 0.88, 0.78), Vector3(3.5, 6.0, 0), ship).rotation.y = PI / 2
+	ship = _build_ship()
 	ship.position = Vector3(L.x - 34, 0, L.z + 4)
 	add_child(ship)
 	for i in Game.chosen.size():
@@ -408,15 +473,14 @@ func _process(delta: float) -> void:
 	if fog_dirty and fog_timer > 0.15:
 		fog_timer = 0.0
 		_flush_fog()
+	for d in deer:
+		if d.visible and d.alive:
+			d.animate(delta * maxf(1.0, Game.SPEEDS[Game.speed_level]) if Game.speed_level > 0 else 0.0, d.get_meta("moving", false))
 	visibility_timer += delta
 	if visibility_timer > 0.5:
 		visibility_timer = 0.0
 		_update_visibility()
-	if ship_leaving and ship:
-		ship.position.x -= delta * 6.0
-		if ship.position.x < -200:
-			ship.queue_free()
-			ship = null
+		stockpile.update_piles(Game.stock)
 
 
 func _sim(hours: float) -> void:
@@ -426,7 +490,7 @@ func _sim(hours: float) -> void:
 		if st.kind == "fire" and st.built and st.fuel > 0.0:
 			st.fuel = maxf(0.0, st.fuel - hours * (1.0 if Game.is_night() else 0.15))
 		if st.kind == "field" and st.sown and not st.ripe:
-			st.growth += hours / (8.0 * 24.0) * float(Game.site["fertile"])
+			st.growth += hours / (8.0 * 24.0) * (0.6 + 0.4 * st.fertility)
 			if st.growth >= 1.0:
 				st.growth = 1.0
 				st.ripe = true
@@ -434,6 +498,9 @@ func _sim(hours: float) -> void:
 			if int(st.growth * 40) != st.get_meta("crop_step", -1):
 				st.set_meta("crop_step", int(st.growth * 40))
 				st.update_crops()
+	for t in trees:
+		if not t.planned and t.growth < 1.0:
+			t.set_growth(t.growth + hours / (10.0 * 24.0))
 	for b in bushes:
 		if b.berries < 3:
 			b.regrow += hours
@@ -461,12 +528,14 @@ func _sim_deer(hours: float) -> void:
 		var to: Vector3 = d.target - d.position
 		to.y = 0
 		if to.length() < 0.5:
+			d.set_meta("moving", false)
 			if d.wait <= 0.0:
 				d.wait = rng.randf_range(0.3, 2.0)
 				d.target = d.home + Vector3(rng.randf_range(-10, 10), 0, rng.randf_range(-10, 10))
 				if not terrain.is_land(d.target.x, d.target.z):
 					d.target = d.home
 		else:
+			d.set_meta("moving", true)
 			var step := minf(to.length(), d.speed * hours * (2.5 if flee != Vector3.ZERO else 0.4))
 			d.position += to.normalized() * step
 			d.position.y = maxf(terrain.height_at(d.position.x, d.position.z), 0.0)
@@ -483,9 +552,9 @@ func _on_hour(h: int) -> void:
 		var fires := structures.filter(func(s): return s.kind == "fire" and s.built)
 		if fires.size() > 0 and Game.stock.firewood == 0 and fires.all(func(f): return f.fuel < 2.0):
 			Game.post("Dusk soon and there is no firewood. Woodcutters split logs into firewood at the stockpile.", "warn")
-	if Game.day == 8 and h == 17 and not events_done.has("ship"):
-		events_done["ship"] = true
-		_ship_departs()
+	if Game.day == 3 and h == 8 and not events_done.has("letter"):
+		events_done["letter"] = true
+		_company_letter()
 	if Game.day == 10 and h == 11 and not events_done.has("scare"):
 		events_done["scare"] = true
 		_small_scare()
@@ -501,9 +570,49 @@ func _on_day_started(_d: int) -> void:
 	pass
 
 
+func _field_hazards() -> void:
+	## Rich soil has a price: low fields by the stream flood in spring, very rich soil gets blight.
+	for f in structures:
+		if f.kind != "field" or not f.sown or f.ripe:
+			continue
+		if Game.season_index() == 0 and terrain.near_stream(f.position.x, f.position.z, 12.0) and rng.randf() < 0.2:
+			f.growth *= 0.4
+			f.update_crops()
+			Game.night_report.append("The stream rose in the night and flooded the field. Much of the young crop is lost.")
+		elif f.fertility > 1.2 and rng.randf() < 0.05:
+			f.growth = maxf(0.05, f.growth - 0.3)
+			f.update_crops()
+			Game.night_report.append("Blight has got into the field on the rich bottom land. The farmers are cutting out the sick plants.")
+
+
+func has_built(kind: String) -> int:
+	return structures.filter(func(s): return s.kind == kind and s.built).size()
+
+
+func meat_yield() -> int:
+	return 8 if has_built("rack") > 0 else 6
+
+
+func _spoilage() -> void:
+	## Food left in the open stockpile slowly spoils outside winter; a warehouse keeps 120 safe.
+	if Game.season_index() == 3:
+		return
+	var exposed: int = Game.stock.food - 120 * has_built("warehouse")
+	if exposed <= 10:
+		return
+	var lost := int(floor(exposed * (0.05 if Game.season_index() == 1 else 0.03)))
+	if lost > 0:
+		Game.stock.food -= lost
+		Game.night_report.append("%d food spoiled in the open stockpile. A warehouse keeps up to 120 food safe." % lost)
+
+
 func _morning_digest() -> void:
 	for s in settlers:
 		s.morning()
+		if has_built("well") > 0:
+			s.add_thought("Fresh water from the well", 3, 24.0)
+	_field_hazards()
+	_spoilage()
 	var lines: Array = Game.night_report.duplicate()
 	Game.night_report.clear()
 	var fires := structures.filter(func(s): return s.kind == "fire" and s.built)
@@ -530,10 +639,8 @@ func _morning_digest() -> void:
 			print("DIGEST ", head, " | ", " / ".join(lines))
 
 
-func _ship_departs() -> void:
-	ship_leaving = true
-	Game.post("The supply ship has weighed anchor and is sailing home.", "info")
-	var text := "To the settlers at %s,\n\nThe Company trusts you are well ashore. A second ship will call in late autumn. It expects a first shipment of timber or furs in return for the season's supplies.\n\nWinter on this coast is said to be hard. Lay in four months of food and firewood before the first frost.\n\nYour servant,\nThe Harbourmaster" % Game.site["name"]
+func _company_letter() -> void:
+	var text := "To the settlers at %s,\n\nThe ship that carried you is yours, as agreed: keep her at anchor, or draw her ashore and break her up for timber. The Company's own ship will call in late autumn, expecting a first shipment of timber or furs.\n\nWinter on this coast is said to be hard. Lay in four months of food and firewood before the first frost.\n\nYour servant,\nThe Harbourmaster\n\n(Sealed orders, opened on the third morning as instructed.)" % Game.site["name"]
 	hud.show_letter("A letter from the homeland", text)
 
 
@@ -547,6 +654,11 @@ func _small_scare() -> void:
 		for f in structures:
 			if f.kind == "fire":
 				f.fuel = 0.0
+		var exposed: int = Game.stock.firewood - 60 * has_built("woodshed")
+		if exposed > 0:
+			var lost := int(ceil(exposed * 0.3))
+			Game.stock.firewood -= lost
+			Game.post("The rain soaked %d firewood left in the open. A woodshed keeps 60 dry." % lost, "warn")
 	else:
 		Game.post("%s cut a hand badly. They will work at half speed for two days." % s.data["name"], "warn")
 	s.injured_hours = 48.0
@@ -596,8 +708,8 @@ func _update_lighting() -> void:
 	var dusk := clampf(1.0 - absf(t - 13.0) / 7.0, 0.0, 1.0)
 	var warm := Color(1.0, 0.72, 0.48).lerp(Color(1.0, 0.96, 0.88), dusk)
 	sun.light_color = warm.lerp(Color(0.55, 0.62, 0.9), 1.0 - day)
-	sun.light_energy = lerpf(0.15, 0.9, day)
-	env.ambient_light_energy = lerpf(0.25, 0.6, day)
+	sun.light_energy = lerpf(0.15, 0.8, day)
+	env.ambient_light_energy = lerpf(0.25, 0.5, day)
 	env.ambient_light_color = Color(0.4, 0.45, 0.7).lerp(Color(1, 1, 1), day)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR if day < 0.5 else Environment.AMBIENT_SOURCE_SKY
 	var sm: ProceduralSkyMaterial = env.sky.sky_material
@@ -676,6 +788,8 @@ func structure_finished(st: Node) -> void:
 			Game.post("The fire pit is ready. Settlers will keep it fed with firewood.", "good")
 			st.fuel = 4.0
 			objectives["fire"] = true
+		"wreck":
+			_ship_broken(st)
 		"cabin":
 			Game.post("The first log cabin is finished!", "good")
 			objectives["cabin"] = true
@@ -778,8 +892,9 @@ func remove_deer(d: Node) -> void:
 	d.queue_free()
 
 
-func harvest_field(f: Node) -> void:
-	var n := int(round(6.0 * float(Game.site["fertile"])))
+func harvest_field(f: Node, farmer: Node = null) -> void:
+	var skill: float = 0.7 + (farmer.level("Farming") * 0.03 if farmer else 0.3)
+	var n := maxi(1, int(round(6.0 * f.fertility * skill)))
 	for i in n:
 		spawn_item("grain", f.position + Vector3(rng.randf_range(-3, 3), 0, rng.randf_range(-3, 3)))
 	f.sown = false
@@ -855,12 +970,15 @@ func _task_for(s: Node, wt: String) -> Dictionary:
 				var pending: int = st.wood_needed - st.wood_delivered - st.get_meta("incoming", 0)
 				if pending > 0 and Game.stock.wood > 0:
 					return {"type": "deliver", "target": st}
-				if st.wood_delivered >= st.wood_needed and st.reserved_by == null:
+				if st.wood_delivered >= st.wood_needed and st.reserved_by == null and trees_blocking(st) == 0:
 					return _reserve(s, st, "build")
 		"Chop":
-			var t := _nearest(trees, s.position, func(o): return o.marked and is_revealed(o.position))
+			var t := _nearest(trees, s.position, func(o): return o.marked and o.grown() and is_revealed(o.position))
 			if t:
 				return _reserve(s, t, "chop")
+			var sp := _nearest(trees, s.position, func(o): return o.planned)
+			if sp:
+				return _reserve(s, sp, "plant")
 			# no trees marked: split logs into firewood if the stockpile is short
 			var wood_reserved := 0
 			for st in structures:
@@ -869,7 +987,10 @@ func _task_for(s: Node, wt: String) -> Dictionary:
 			if Game.stock.wood > wood_reserved and Game.stock.firewood < Game.firewood_goal() + 10:
 				return {"type": "split"}
 		"Forage":
-			var b := _nearest(bushes, s.position, func(o): return o.berries > 0 and is_revealed(o.position))
+			# marked bushes first, then anything within a short walk of the stockpile
+			var b := _nearest(bushes, s.position, func(o): return o.marked and o.berries > 0)
+			if b == null:
+				b = _nearest(bushes, s.position, func(o): return o.berries > 0 and is_revealed(o.position))
 			if b:
 				return _reserve(s, b, "forage")
 		"Hunt":
@@ -882,8 +1003,6 @@ func _task_for(s: Node, wt: String) -> Dictionary:
 				if p != Vector3.INF:
 					return {"type": "scout", "pos": p, "tracking": true}
 		"Farm":
-			if not s.has_skill("Farming"):
-				return {}
 			for st in structures:
 				if st.kind == "field" and st.reserved_by == null and ((not st.sown) or st.ripe):
 					return _reserve(s, st, "harvest" if st.ripe else "sow")
@@ -918,13 +1037,26 @@ func _frontier_point(s: Node) -> Vector3:
 
 # ------------------------------------------------------------------ player tools
 
+var soil_overlay := false
+
+
+func toggle_soil(on: Variant = null) -> void:
+	soil_overlay = (not soil_overlay) if on == null else bool(on)
+	_apply_soil()
+
+
+func _apply_soil() -> void:
+	terrain_mat.set_shader_parameter("fert_show", 1.0 if (soil_overlay or tool == "field") else 0.0)
+
+
 func set_tool(t: String) -> void:
 	tool = t
+	_apply_soil()
 	if ghost:
 		ghost.queue_free()
 		ghost = null
-	brush_ring.visible = t in ["chop", "unchop"]
-	if t in ["tent", "fire", "cabin", "field"]:
+	brush_ring.visible = t in PAINT_TOOLS
+	if COSTS.has(t):
 		ghost = E.StructureObj.new()
 		ghost.setup(t)
 		add_child(ghost)
@@ -954,10 +1086,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		var hit = _mouse_ground(event.position)
 		if hit != null:
 			if ghost:
-				ghost.position = hit
-				var ok := _can_place(ghost, hit)
+				var info := _placement(ghost, hit)
+				ghost.position = Vector3(hit.x, info["y"], hit.z)
 				ghost.visible = true
-				ghost.scale = Vector3.ONE if ok else Vector3.ONE * 0.9
+				ghost.show_foundation(info["drop"])
+				ghost.set_ghost_ok(info["ok"])
+				ghost_info = info
 			brush_ring.position = hit + Vector3(0, 0.3, 0)
 			if painting:
 				_paint_chop(hit)
@@ -967,18 +1101,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			painting = false
 			return
 		var hit = _mouse_ground(event.position)
-		if tool in ["chop", "unchop"]:
+		if tool in PAINT_TOOLS:
 			painting = true
 			if hit != null:
 				_paint_chop(hit)
 			return
 		if ghost and hit != null:
-			if _can_place(ghost, hit):
+			var info := _placement(ghost, hit)
+			if info["ok"]:
 				_place_structure(tool, hit, ghost.rotation.y)
 				if not event.shift_pressed:
 					set_tool("")
 			else:
-				Game.post("Can't build there: it must be on revealed, fairly flat, dry land.", "warn")
+				Game.post("Can't build there: %s." % info["reason"], "warn")
 			return
 		select(_pick(event.position))
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
@@ -994,52 +1129,171 @@ func _mouse_ground(sp: Vector2) -> Variant:
 	return terrain.ray_pick(c.project_ray_origin(sp), c.project_ray_normal(sp))
 
 
-func _can_place(st: Node, p: Vector3) -> bool:
+const MAX_DROP := {"field": 1.6, "fire": 0.8}   # metres of fall across the footprint; buildings default below
+const MAX_DROP_BUILDING := 2.2
+
+
+func _rect_of(st: Node, p: Vector3) -> Rect2:
+	var fp: Vector2 = st.footprint
+	if int(round(st.rotation.y / (PI / 2))) % 2 != 0:
+		fp = Vector2(fp.y, fp.x)
+	return Rect2(p.x - fp.x * 0.5, p.z - fp.y * 0.5, fp.x, fp.y)
+
+
+func _placement(st: Node, p: Vector3) -> Dictionary:
+	## Buildings stay level: they sit at the footprint's highest point on a foundation that
+	## reaches down to the lowest. Past the slope limit they can't be placed at all.
+	var r := _rect_of(st, p)
+	var out := {"ok": false, "reason": "", "y": p.y, "drop": 0.0, "trees": 0}
 	if not is_revealed(p):
-		return false
-	var hw: float = st.footprint.x * 0.5
-	var hd: float = st.footprint.y * 0.5
+		out["reason"] = "that land hasn't been explored yet"
+		return out
 	var hmin := INF
 	var hmax := -INF
-	for c in [Vector2(-hw, -hd), Vector2(hw, -hd), Vector2(-hw, hd), Vector2(hw, hd), Vector2.ZERO]:
-		var x: float = p.x + c.x
-		var z: float = p.z + c.y
-		if not terrain.is_land(x, z) or terrain.in_stream(x, z):
-			return false
-		var h := terrain.height_at(x, z)
-		hmin = minf(hmin, h)
-		hmax = maxf(hmax, h)
-	if hmax - hmin > (2.0 if st.kind == "field" else 1.4):
-		return false
+	for i in 4:
+		for j in 4:
+			var x := r.position.x + r.size.x * i / 3.0
+			var z := r.position.y + r.size.y * j / 3.0
+			if not terrain.is_land(x, z):
+				out["reason"] = "too close to the water"
+				return out
+			if terrain.in_stream(x, z):
+				out["reason"] = "it would sit in the stream"
+				return out
+			var h := terrain.height_at(x, z)
+			hmin = minf(hmin, h)
+			hmax = maxf(hmax, h)
+	var drop := hmax - hmin
+	out["drop"] = drop
+	out["y"] = hmax if st.kind != "field" else terrain.height_at(p.x, p.z)
+	if drop > MAX_DROP.get(st.kind, MAX_DROP_BUILDING):
+		out["reason"] = "too steep (%.1f m of fall, the limit is %.1f m)" % [drop, MAX_DROP.get(st.kind, MAX_DROP_BUILDING)]
+		return out
 	for o in structures:
-		var r: float = maxf(o.footprint.x, o.footprint.y) * 0.5 + maxf(hw, hd)
-		if Vector2(o.position.x - p.x, o.position.z - p.z).length() < r * 0.9:
-			return false
-	return true
+		if o == st:
+			continue
+		if _rect_of(o, o.position).grow(0.4).intersects(r):
+			out["reason"] = "it overlaps the %s" % o.label.to_lower()
+			return out
+	for tr in trees:
+		if r.grow(0.3).has_point(Vector2(tr.position.x, tr.position.z)):
+			out["trees"] += 1
+	out["ok"] = true
+	return out
 
 
 func _place_structure(t: String, p: Vector3, rot := 0.0) -> Node:
 	var st := E.StructureObj.new()
 	st.setup(t)
-	st.position = p
-	st.rotation.y = rot
+	st.rotation.y = rot if t != "field" else 0.0
+	st.placed = true
+	var info := _placement(st, p)
+	st.position = Vector3(p.x, info["y"], p.z)
 	add_child(st)
 	structures.append(st)
-	# clear trees under it
-	for tr in trees.duplicate():
-		if Vector2(tr.position.x - p.x, tr.position.z - p.z).length() < maxf(st.footprint.x, st.footprint.y) * 0.6:
+	st.show_foundation(info["drop"])
+	st.set_build_fraction(0.0)
+	if t not in ["field", "fire", "stockpile"]:
+		st.work_needed += info["drop"] * 1.5    # deeper foundations take longer
+	if t == "field":
+		_fit_field(st)
+	# trees in the way are cut first; building waits for them
+	var r := _rect_of(st, st.position).grow(0.3)
+	for tr in trees:
+		if r.has_point(Vector2(tr.position.x, tr.position.z)):
 			tr.set_marked(true)
-	if t == "field" and not settlers.any(func(s): return s.has_skill("Farming")):
-		Game.post("Nobody in the colony knows Farming, so this field can't be sown.", "warn")
 	return st
 
 
+func trees_blocking(st: Node) -> int:
+	var r := _rect_of(st, st.position).grow(0.3)
+	var n := 0
+	for tr in trees:
+		if r.has_point(Vector2(tr.position.x, tr.position.z)):
+			n += 1
+	return n
+
+
+func _fit_field(f: Node) -> void:
+	## Lay the field's soil and crop rows over the ground instead of a flat slab.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hw: float = f.footprint.x * 0.5
+	var n := 8
+	for i in n:
+		for j in n:
+			var quad := []
+			for c in [Vector2(i, j), Vector2(i + 1, j), Vector2(i, j + 1), Vector2(i + 1, j + 1)]:
+				var lx: float = -hw + c.x * f.footprint.x / n
+				var lz: float = -hw + c.y * f.footprint.y / n
+				var y: float = terrain.height_at(f.position.x + lx, f.position.z + lz) - f.position.y + 0.06
+				quad.append(Vector3(lx, y, lz))
+			for k in [0, 1, 2, 1, 3, 2]:
+				st.add_vertex(quad[k])
+	st.generate_normals()
+	var soil: MeshInstance3D = f.built_parts[0]
+	soil.mesh = st.commit()
+	for c in f.crop_parts:
+		c.position.y = terrain.height_at(f.position.x + c.position.x, f.position.z + c.position.z) - f.position.y + 0.3
+	f.fertility = field_fertility(f)
+
+
+func field_fertility(f: Node) -> float:
+	var total := 0.0
+	var n := 0
+	for i in 5:
+		for j in 5:
+			total += terrain.fertility(f.position.x - 3.5 + i * 1.75, f.position.z - 3.5 + j * 1.75)
+			n += 1
+	return total / n
+
+
+const PAINT_TOOLS := ["chop", "unchop", "harvest", "replant", "clear"]
+
+
 func _paint_chop(p: Vector3) -> void:
-	for t in trees:
-		if Vector2(t.position.x - p.x, t.position.z - p.z).length() < 5.8 and is_revealed(t.position):
-			t.set_marked(tool == "chop")
-	if tool == "chop":
-		objectives["chop"] = true
+	var r := 5.8
+	match tool:
+		"chop", "unchop":
+			for t in trees:
+				if Vector2(t.position.x - p.x, t.position.z - p.z).length() < r and is_revealed(t.position):
+					t.set_marked(tool == "chop")
+			if tool == "chop":
+				objectives["chop"] = true
+		"harvest":
+			for b in bushes:
+				if Vector2(b.position.x - p.x, b.position.z - p.z).length() < r and is_revealed(b.position):
+					b.set_marked(true)
+		"clear":
+			for t in trees.duplicate():
+				if Vector2(t.position.x - p.x, t.position.z - p.z).length() < r:
+					if t.planned:
+						trees.erase(t)
+						t.queue_free()
+					else:
+						t.set_marked(false)
+			for b in bushes:
+				if Vector2(b.position.x - p.x, b.position.z - p.z).length() < r:
+					b.set_marked(false)
+		"replant":
+			# sapling spots on a loose 3 m grid, clear of trees and buildings
+			for gx in range(-2, 3):
+				for gz in range(-2, 3):
+					var q := Vector3(floor(p.x / 3.0 + gx) * 3.0 + 1.5, 0, floor(p.z / 3.0 + gz) * 3.0 + 1.5)
+					if Vector2(q.x - p.x, q.z - p.z).length() > r or not is_revealed(q):
+						continue
+					if not terrain.is_land(q.x, q.z) or terrain.in_stream(q.x, q.z) or terrain.slope_at(q.x, q.z) > 0.9:
+						continue
+					if trees.any(func(o): return Vector2(o.position.x - q.x, o.position.z - q.z).length() < 2.2):
+						continue
+					if structures.any(func(o): return _rect_of(o, o.position).grow(0.5).has_point(Vector2(q.x, q.z))):
+						continue
+					var t := E.TreeObj.new()
+					t.setup(rng, terrain.height_at(q.x, q.z) > 5.0 or rng.randf() < 0.5)
+					t.position = Vector3(q.x, terrain.height_at(q.x, q.z), q.z)
+					t.make_planned()
+					add_child(t)
+					trees.append(t)
 
 
 func _pick(sp: Vector2) -> Node3D:
@@ -1068,12 +1322,35 @@ func _pick(sp: Vector2) -> Node3D:
 
 
 func _hover_desc(sp: Vector2) -> String:
-	if tool == "chop":
-		return "Drag over trees to mark them for chopping. Right-click to stop."
-	if tool == "unchop":
-		return "Drag over marked trees to unmark them."
+	match tool:
+		"chop":
+			return "Drag over trees to mark them for chopping. Right-click to stop."
+		"unchop":
+			return "Drag over marked trees to unmark them."
+		"harvest":
+			return "Drag over berry bushes to have foragers pick them first, even far from camp."
+		"replant":
+			return "Drag over open ground to mark spots for saplings. Woodcutters plant them; they grow in about 10 days."
+		"clear":
+			return "Drag to clear chop, harvest and replant marks."
 	if ghost:
-		return "Click to place the %s. Hold Shift to place several, R to rotate, right-click to cancel." % ghost.label.to_lower()
+		var gi := ghost_info
+		if gi.is_empty():
+			return ""
+		if not gi["ok"]:
+			return "Can't build here: %s." % gi["reason"]
+		var t := "%s · %s" % [ghost.label, cost_text(ghost.kind)]
+		if gi["drop"] > 0.5 and ghost.kind not in ["field", "fire"]:
+			t += " · foundation %.1f m" % gi["drop"]
+		if gi["trees"] > 0:
+			t += " · %d tree%s cut first" % [gi["trees"], "s" if gi["trees"] > 1 else ""]
+		if ghost.kind == "field":
+			var f := 0.0
+			for i in 3:
+				for j in 3:
+					f += terrain.fertility(ghost.position.x - 3 + i * 3, ghost.position.z - 3 + j * 3)
+			t += " · soil %s" % soil_word(f / 9.0)
+		return t + "  (click to place, Shift for several, R rotates, right-click cancels)"
 	var o := _pick(sp)
 	if o == null:
 		return ""
@@ -1141,12 +1418,12 @@ func _autoplay_setup() -> void:
 		for a in range(0, 360, 20):
 			var p := _ground(L + Vector3(9, 0, 0) + Vector3(cos(deg_to_rad(a)) * r, 0, sin(deg_to_rad(a)) * r))
 			spots.append(p)
-	var want := ["fire", "tent", "tent", "tent", "tent", "cabin", "field"]
+	var want := ["fire", "tent", "tent", "tent", "tent", "cabin", "field", "woodshed", "rack", "warehouse", "well"]
 	for w in want:
 		for p in spots:
 			var tmp := E.StructureObj.new()
 			tmp.setup(w)
-			var ok := _can_place(tmp, p)
+			var ok: bool = _placement(tmp, p)["ok"]
 			tmp.free()
 			if ok:
 				_place_structure(w, p)
@@ -1156,12 +1433,19 @@ func _autoplay_setup() -> void:
 	for i in mini(24, near.size()):
 		near[i].set_marked(true)
 	print("AUTOPLAY site=%s structures=%d trees=%d marked=24 bushes=%d deer=%d" % [Game.site["name"], structures.size(), trees.size(), bushes.size(), deer.size()])
+	tool = "replant"
+	_paint_chop(_ground(L + Vector3(14, 0, 14)))
+	tool = ""
 	Game.day_started.connect(func(d):
+		if d == 2:
+			break_up_ship()
 		var acts := {}
 		for s in settlers:
 			acts[s.activity] = acts.get(s.activity, 0) + 1
 		var moods := settlers.map(func(s): return s.mood())
-		print("DAY %d stock=%s built=%s explored=%d%% moods=%s" % [d, Game.stock, structures.filter(func(x): return x.built).map(func(x): return x.kind), explored_percent(), moods]))
+		var lvls := settlers.map(func(s): return s.data["levels"][s.data["skills"][0]])
+		var saplings := trees.filter(func(t): return t.growth < 1.0 and not t.planned).size()
+		print("DAY %d stock=%s built=%s explored=%d%% moods=%s top-skill=%s saplings=%d" % [d, Game.stock, structures.filter(func(x): return x.built).map(func(x): return x.kind), explored_percent(), moods, lvls, saplings]))
 
 
 func _maybe_shot(h: int) -> void:
@@ -1183,3 +1467,135 @@ func _maybe_shot(h: int) -> void:
 			Game.set_speed(keep)
 			if s == SHOTS[-1]:
 				get_tree().quit()
+
+
+const COSTS := {
+	"tent": {"wood": 0, "hours": 1.5, "note": "ship's canvas"},
+	"fire": {"wood": 0, "hours": 0.75, "note": "stones"},
+	"cabin": {"wood": 16, "hours": 9.0},
+	"field": {"wood": 0, "hours": 5.0},
+	"warehouse": {"wood": 24, "hours": 12.0},
+	"woodshed": {"wood": 8, "hours": 4.0},
+	"rack": {"wood": 4, "hours": 2.0},
+	"well": {"wood": 6, "hours": 8.0},
+}
+
+
+func cost_text(kind: String) -> String:
+	var c: Dictionary = COSTS.get(kind, {})
+	if c.is_empty():
+		return ""
+	var parts := []
+	if c["wood"] > 0:
+		parts.append("%d wood" % c["wood"])
+	elif c.has("note"):
+		parts.append(c["note"])
+	parts.append("about %s work hours" % str(c["hours"]).trim_suffix(".0"))
+	return ", ".join(parts)
+
+
+func soil_word(f: float) -> String:
+	if f >= 1.25:
+		return "rich (x%.1f)" % f
+	if f >= 0.9:
+		return "good (x%.1f)" % f
+	if f >= 0.6:
+		return "thin (x%.1f)" % f
+	return "poor (x%.1f)" % f
+
+
+func break_up_ship() -> void:
+	if ship == null or ship_wreck != null:
+		return
+	if autoplay:
+		_do_break_up()
+		return
+	hud.show_choice("Break up the ship?",
+		"The crew can warp the ship onto the beach and take her apart. That gives about 45 logs of seasoned timber, hauled up from the beach a log at a time.\n\nOnce she is broken up there is no ship to leave in.",
+		["Draw her ashore and break her up", "Keep the ship"],
+		func(i):
+			if i == 0:
+				_do_break_up())
+
+
+func _do_break_up() -> void:
+	var L := terrain.landing
+	var z := L.z + 16.0
+	var x: float = terrain.coast_x[int(z)] + 1.5
+	ship_wreck = E.StructureObj.new()
+	ship_wreck.setup("wreck")
+	ship_wreck.position = Vector3(x, maxf(terrain.height_at(x, z), 0.0), z)
+	add_child(ship_wreck)
+	structures.append(ship_wreck)
+	remove_child(ship)
+	ship_wreck.add_child(ship)
+	ship.position = Vector3(0, -0.6, 0)
+	ship.rotation = Vector3(0, PI / 2, 0.15)
+	ship_wreck.built_parts = []
+	Game.post("The crew warps the ship onto the beach. Builders will take her apart.", "info")
+
+
+func _ship_broken(st: Node) -> void:
+	var rng2 := rng
+	for i in 45:
+		var a := rng2.randf() * TAU
+		var r := rng2.randf_range(1.0, 6.0)
+		spawn_item("log", st.position + Vector3(cos(a) * r * 0.5, 0, sin(a) * r))
+	structures.erase(st)
+	st.queue_free()
+	ship = null
+	Game.post("The ship is broken up. 45 logs lie on the beach for hauling.", "good")
+
+
+func _build_ship() -> Node3D:
+	## A small three-masted merchant ship, bow toward the shore (+x).
+	var s := Node3D.new()
+	var hull := Color(0.36, 0.25, 0.16)
+	var trim := Color(0.62, 0.5, 0.3)
+	var deck := Color(0.6, 0.48, 0.32)
+	var sail := Color(0.92, 0.88, 0.76)
+	# hull: stacked strakes that narrow toward the keel
+	for i in 5:
+		var w := 3.8 - (4 - i) * 0.45
+		var l := 14.0 - (4 - i) * 1.3
+		M.part(M.box(Vector3(l, 0.5, w)), hull.lightened(0.03 * (i % 2)), Vector3(-0.3, -0.9 + i * 0.5, 0), s)
+	M.part(M.box(Vector3(14.2, 0.12, 3.9)), trim, Vector3(-0.3, 1.45, 0), s)
+	M.part(M.box(Vector3(13.6, 0.06, 3.5)), deck, Vector3(-0.3, 1.2, 0), s)
+	# bow and bowsprit
+	var bow := M.part(M.prism(3.8, 3.4, 2.6), hull, Vector3(7.9, 0.15, 0), s)
+	bow.rotation = Vector3(0, PI / 2, -PI / 2)
+	M.part(M.cyl(0.08, 0.14, 5.0), hull.darkened(0.2), Vector3(10.6, 2.2, 0), s).rotation.z = -1.2
+	# stern castle with windows
+	M.part(M.box(Vector3(3.2, 1.6, 3.8)), hull.lightened(0.05), Vector3(-6.0, 2.2, 0), s)
+	M.part(M.box(Vector3(3.4, 0.12, 4.0)), trim, Vector3(-6.0, 3.05, 0), s)
+	for z in [-1.0, 0.0, 1.0]:
+		M.part(M.box(Vector3(0.05, 0.45, 0.5)), Color(0.85, 0.75, 0.45), Vector3(-7.62, 2.3, z), s)
+	# rails
+	for side in [-1, 1]:
+		M.part(M.box(Vector3(10.0, 0.4, 0.08)), trim.darkened(0.2), Vector3(0.5, 1.7, side * 1.9), s)
+	# masts, yards and sails
+	for m in [[3.6, 9.5, 3.6], [-0.6, 11.5, 4.6], [-4.4, 8.5, 3.0]]:
+		var x: float = m[0]
+		var h: float = m[1]
+		var w: float = m[2]
+		M.part(M.cyl(0.12, 0.2, h), hull.darkened(0.25), Vector3(x, 1.2 + h * 0.5, 0), s)
+		for k in 2:
+			var y := 1.2 + h * (0.45 + k * 0.33)
+			var sw := w * (1.0 - k * 0.25)
+			var yard := M.part(M.cyl(0.07, 0.07, sw + 0.6, 5), hull.darkened(0.25), Vector3(x + 0.1, y + h * 0.15, 0), s)
+			yard.rotation.x = PI / 2
+			var sl := M.part(M.box(Vector3(0.06, h * 0.28, sw)), sail.darkened(0.04 * k), Vector3(x + 0.25, y, 0), s)
+			sl.rotation.z = 0.06
+		M.part(M.box(Vector3(0.04, 0.5, 0.7)), Color(0.6, 0.15, 0.12), Vector3(x, 1.5 + h, 0.35), s)
+	# rigging down to the rails
+	for m in [3.6, -0.6, -4.4]:
+		for side in [-1, 1]:
+			var a := Vector3(m, 9.0, 0)
+			var b := Vector3(m - 1.0, 1.7, side * 1.9)
+			var mid := (a + b) * 0.5
+			var line := M.part(M.cyl(0.015, 0.015, a.distance_to(b), 3), Color(0.2, 0.16, 0.12), mid, s)
+			line.basis = Basis(Quaternion(Vector3.UP, (b - a).normalized()))
+	# a rowing boat alongside
+	var boat := M.part(M.box(Vector3(3.0, 0.5, 1.2)), hull.lightened(0.1), Vector3(2.0, -0.05, 3.2), s)
+	boat.rotation.y = 0.1
+	return s

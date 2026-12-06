@@ -46,70 +46,169 @@ func setup(w: Node, d: Dictionary) -> void:
 	world = w
 	data = d
 	name = d["name"].replace(" ", "_")
-	for wt in WORK_TYPES:
-		priorities[wt] = 3
-	priorities["Scout"] = 0
-	for s in d["skills"]:
-		for wt in WORK_SKILL:
-			if WORK_SKILL[wt] == s:
-				priorities[wt] = 1 if s != "Scouting" else 2
-	if not has_skill("Farming"):
-		priorities["Farm"] = 0
+	set_main_job("")
 	_build_model()
 
 
+const JOBS := {"Woodcutter": "Chop", "Builder": "Build", "Farmer": "Farm", "Hunter": "Hunt",
+	"Forager": "Forage", "Scout": "Scout", "Hauler": "Haul"}
+
+
+func set_main_job(job: String) -> void:
+	## A main job puts that work first; everything else stays possible at normal priority.
+	## With no job given, the settler's two best skills come first.
+	data["job"] = job
+	for wt in WORK_TYPES:
+		priorities[wt] = 3
+	priorities["Scout"] = 4
+	if job == "":
+		for s in data["skills"]:
+			for wt in WORK_SKILL:
+				if WORK_SKILL[wt] == s:
+					priorities[wt] = 1 if s != "Scouting" else 2
+	elif JOBS.has(job):
+		priorities[JOBS[job]] = 1
+
+
+func level(skill: String) -> int:
+	return int(data["levels"].get(skill, 1))
+
+
 func has_skill(s: String) -> bool:
-	return s in data["skills"]
+	return level(s) >= 9
+
+
+func work_level(work: String) -> int:
+	return level(WORK_SKILL[work]) if WORK_SKILL.has(work) else 10
 
 
 func skill_mult(work: String) -> float:
-	if not WORK_SKILL.has(work):
-		return 1.0
-	var m := 1.6 if has_skill(WORK_SKILL[work]) else 0.75
+	# level 1 = 0.46x, level 10 = 1.0x, level 20 = 1.6x
+	var m := 0.4 + work_level(work) * 0.06 if WORK_SKILL.has(work) else 1.0
 	if injured_hours > 0.0:
 		m *= 0.5
 	return m
 
 
+func practice(work: String, hours: float) -> void:
+	## Skills grow with use; each level takes longer than the last.
+	if not WORK_SKILL.has(work):
+		return
+	var sk: String = WORK_SKILL[work]
+	var lv := level(sk)
+	if lv >= 20:
+		return
+	var xp: float = data["xp"].get(sk, 0.0) + hours
+	var need := 2.0 + lv * 0.8
+	if xp >= need:
+		xp -= need
+		data["levels"][sk] = lv + 1
+		if lv + 1 in [9, 13, 17, 20]:
+			Game.post("%s is getting better at %s (now %d, %s)." % [data["name"], sk.to_lower(), lv + 1, Game.skill_word(lv + 1)], "good")
+	data["xp"][sk] = xp
+
+
 func _build_model() -> void:
+	## A small jointed figure: boots, trousers, shirt in the colour of their best skill,
+	## a role hat, a face, and arms that swing; the right hand holds their tool.
 	var role: String = data["skills"][0]
 	var shirt: Color = ROLE_COLORS.get(role, Color(0.5, 0.5, 0.5))
+	var skin: Color = data["skin"]
+	var hair: Color = data["hair"]
+	var r := RandomNumberGenerator.new()
+	r.seed = hash(data["name"])
+	var trousers: Color = [Color(0.28, 0.25, 0.22), Color(0.35, 0.3, 0.22), Color(0.22, 0.25, 0.3), Color(0.4, 0.36, 0.3)][r.randi() % 4]
+	var boots := Color(0.2, 0.14, 0.1)
 	var h: float = data["height"]
 	body = Node3D.new()
 	add_child(body)
-	leg_l = Node3D.new()
-	leg_l.position = Vector3(0.12, 0.8, 0)
-	body.add_child(leg_l)
-	M.part(M.capsule(0.09, 0.8), Color(0.25, 0.22, 0.2), Vector3(0, -0.4, 0), leg_l)
-	leg_r = Node3D.new()
-	leg_r.position = Vector3(-0.12, 0.8, 0)
-	body.add_child(leg_r)
-	M.part(M.capsule(0.09, 0.8), Color(0.25, 0.22, 0.2), Vector3(0, -0.4, 0), leg_r)
-	M.part(M.capsule(0.24, 0.85), shirt, Vector3(0, 1.15, 0), body)
-	M.part(M.sphere(0.17), data["skin"], Vector3(0, 1.72, 0), body)
-	M.part(M.sphere(0.175, 8), data["hair"], Vector3(0, 1.78, -0.03), body).scale = Vector3(1, 0.7, 1)
+	for side in [1, -1]:
+		var leg := Node3D.new()
+		leg.position = Vector3(0.11 * side, 0.82, 0)
+		body.add_child(leg)
+		M.part(M.capsule(0.085, 0.55), trousers, Vector3(0, -0.24, 0), leg)
+		M.part(M.capsule(0.075, 0.45), trousers.darkened(0.08), Vector3(0, -0.55, 0.01), leg)
+		M.part(M.box(Vector3(0.14, 0.1, 0.24)), boots, Vector3(0, -0.77, 0.04), leg)
+		if side == 1:
+			leg_l = leg
+		else:
+			leg_r = leg
+	M.part(M.capsule(0.2, 0.62), shirt, Vector3(0, 1.12, 0), body).scale = Vector3(1.05, 1, 0.8)
+	M.part(M.cyl(0.19, 0.19, 0.06, 10), Color(0.25, 0.17, 0.1), Vector3(0, 0.9, 0), body).scale = Vector3(1.05, 1, 0.82)
+	M.part(M.box(Vector3(0.06, 0.05, 0.02)), Color(0.75, 0.65, 0.35), Vector3(0, 0.9, 0.16), body)
+	match role:
+		"Building", "Woodcutting":
+			M.part(M.box(Vector3(0.3, 0.42, 0.04)), Color(0.55, 0.42, 0.28), Vector3(0, 1.0, 0.15), body)
+		"Hunting", "Scouting":
+			M.part(M.capsule(0.21, 0.5), shirt.darkened(0.25), Vector3(0, 1.17, -0.02), body).scale = Vector3(1.08, 1, 0.82)
+	M.part(M.cyl(0.06, 0.07, 0.1, 6), skin, Vector3(0, 1.47, 0), body)
+	var head := Node3D.new()
+	head.position = Vector3(0, 1.64, 0)
+	body.add_child(head)
+	M.part(M.sphere(0.15, 10), skin, Vector3.ZERO, head).scale = Vector3(0.95, 1.08, 1.0)
+	M.part(M.sphere(0.155, 10), hair, Vector3(0, 0.05, -0.025), head).scale = Vector3(1.0, 0.85, 1.0)
+	if r.randf() < 0.4:
+		M.part(M.sphere(0.12, 8), hair, Vector3(0, -0.05, -0.08), head).scale = Vector3(1.0, 1.2, 0.8)
+	for sx in [-0.05, 0.05]:
+		M.part(M.sphere(0.018, 4), Color(0.08, 0.06, 0.05), Vector3(sx, 0.02, 0.135), head)
+	M.part(M.sphere(0.025, 5), skin.darkened(0.08), Vector3(0, -0.02, 0.15), head)
+	if r.randf() < 0.3:
+		M.part(M.sphere(0.09, 6), hair, Vector3(0, -0.09, 0.08), head).scale = Vector3(1.0, 0.8, 0.7)
 	# role hats make jobs readable at a glance
 	match role:
 		"Farming":
-			M.part(M.cyl(0.36, 0.36, 0.03, 10), Color(0.88, 0.78, 0.45), Vector3(0, 1.86, 0), body)
-			M.part(M.cyl(0.14, 0.17, 0.14, 8), Color(0.88, 0.78, 0.45), Vector3(0, 1.93, 0), body)
+			M.part(M.cyl(0.32, 0.32, 0.025, 12), Color(0.88, 0.78, 0.45), Vector3(0, 0.11, 0), head)
+			M.part(M.cyl(0.12, 0.15, 0.13, 10), Color(0.88, 0.78, 0.45), Vector3(0, 0.18, 0), head)
+			M.part(M.cyl(0.152, 0.152, 0.03, 10), Color(0.6, 0.2, 0.15), Vector3(0, 0.14, 0), head)
 		"Hunting":
-			M.part(M.cyl(0.3, 0.3, 0.03, 10), Color(0.3, 0.22, 0.15), Vector3(0, 1.86, 0), body)
-			M.part(M.cyl(0.13, 0.16, 0.18, 8), Color(0.3, 0.22, 0.15), Vector3(0, 1.95, 0), body)
+			M.part(M.cyl(0.27, 0.27, 0.025, 12), Color(0.3, 0.22, 0.15), Vector3(0, 0.11, 0), head)
+			M.part(M.cyl(0.11, 0.15, 0.17, 10), Color(0.3, 0.22, 0.15), Vector3(0, 0.2, 0), head)
+			M.part(M.box(Vector3(0.02, 0.16, 0.05)), Color(0.85, 0.85, 0.8), Vector3(0.13, 0.22, 0), head).rotation.z = -0.3
 		"Woodcutting":
-			M.part(M.sphere(0.18, 8), Color(0.75, 0.15, 0.12), Vector3(0, 1.84, 0), body).scale = Vector3(1, 0.6, 1)
+			M.part(M.sphere(0.165, 8), Color(0.75, 0.15, 0.12), Vector3(0, 0.07, 0), head).scale = Vector3(1, 0.65, 1)
+			M.part(M.sphere(0.05, 5), Color(0.9, 0.85, 0.8), Vector3(0, 0.18, 0), head)
 		"Scouting":
-			M.part(M.cyl(0.02, 0.2, 0.25, 8), Color(0.2, 0.3, 0.55), Vector3(0, 1.95, 0), body)
+			M.part(M.cyl(0.01, 0.18, 0.22, 10), Color(0.2, 0.3, 0.55), Vector3(0, 0.2, 0), head)
+			M.part(M.box(Vector3(0.02, 0.18, 0.03)), Color(0.85, 0.3, 0.2), Vector3(0.1, 0.28, 0), head).rotation.z = -0.5
 		"Building":
-			M.part(M.sphere(0.19, 8), Color(0.55, 0.42, 0.25), Vector3(0, 1.82, 0), body).scale = Vector3(1, 0.55, 1)
+			M.part(M.sphere(0.165, 8), Color(0.55, 0.42, 0.25), Vector3(0, 0.06, 0), head).scale = Vector3(1, 0.6, 1)
+			M.part(M.box(Vector3(0.3, 0.02, 0.1)), Color(0.55, 0.42, 0.25), Vector3(0, 0.04, 0.15), head)
+		"Foraging":
+			M.part(M.sphere(0.165, 8), Color(0.55, 0.3, 0.5), Vector3(0, 0.05, -0.02), head).scale = Vector3(1.05, 0.75, 1.05)
+	# arms: the right one carries the tool
+	var arm_l := Node3D.new()
+	arm_l.position = Vector3(-0.25, 1.36, 0)
+	body.add_child(arm_l)
+	M.part(M.capsule(0.065, 0.55), shirt.darkened(0.1), Vector3(0, -0.24, 0), arm_l)
+	M.part(M.sphere(0.06, 6), skin, Vector3(0, -0.53, 0), arm_l)
+	arm_l.set_meta("arm", true)
+	body.set_meta("arm_l", arm_l)
 	arm_tool = Node3D.new()
-	arm_tool.position = Vector3(0.3, 1.35, 0)
+	arm_tool.position = Vector3(0.25, 1.36, 0)
 	body.add_child(arm_tool)
-	M.part(M.capsule(0.07, 0.6), shirt.darkened(0.2), Vector3(0, -0.25, 0), arm_tool)
-	var tool_c := Color(0.4, 0.4, 0.42) if role in ["Woodcutting", "Building"] else Color(0.45, 0.32, 0.2)
-	M.part(M.box(Vector3(0.06, 0.7, 0.06)), Color(0.45, 0.32, 0.2), Vector3(0, -0.55, 0.25), arm_tool).rotation.x = PI / 2.5
-	M.part(M.box(Vector3(0.05, 0.18, 0.22)), tool_c, Vector3(0, -0.45, 0.55), arm_tool)
-	carry_mesh = M.part(M.box(Vector3(0.6, 0.4, 0.45)), Color(0.6, 0.45, 0.25), Vector3(0, 2.2, 0), body)
+	M.part(M.capsule(0.065, 0.55), shirt.darkened(0.1), Vector3(0, -0.24, 0), arm_tool)
+	M.part(M.sphere(0.06, 6), skin, Vector3(0, -0.53, 0), arm_tool)
+	var tool := Node3D.new()
+	tool.position = Vector3(0, -0.55, 0.05)
+	tool.rotation.x = PI / 2.3
+	arm_tool.add_child(tool)
+	var handle := Color(0.48, 0.34, 0.2)
+	var metal := Color(0.45, 0.46, 0.5)
+	match role:
+		"Woodcutting", "Building":
+			M.part(M.cyl(0.02, 0.025, 0.75, 5), handle, Vector3(0, 0.3, 0), tool)
+			M.part(M.box(Vector3(0.04, 0.12, 0.2) if role == "Woodcutting" else Vector3(0.06, 0.08, 0.14)), metal, Vector3(0, 0.62, 0.06), tool)
+		"Hunting":
+			M.part(M.cyl(0.02, 0.02, 1.0, 5), Color(0.3, 0.22, 0.15), Vector3(0, 0.3, 0), tool)
+			M.part(M.cyl(0.03, 0.03, 0.3, 5), handle, Vector3(0, -0.1, 0), tool)
+		"Farming":
+			M.part(M.cyl(0.02, 0.025, 1.1, 5), handle, Vector3(0, 0.45, 0), tool)
+			M.part(M.box(Vector3(0.04, 0.04, 0.22)), metal, Vector3(0, 1.0, 0.1), tool)
+		"Foraging":
+			M.part(M.cyl(0.12, 0.09, 0.16, 8), Color(0.65, 0.52, 0.3), Vector3(0, 0.0, 0.0), tool)
+		_:
+			M.part(M.cyl(0.025, 0.03, 1.3, 5), handle, Vector3(0, 0.4, 0), tool)
+	carry_mesh = M.part(M.box(Vector3(0.6, 0.4, 0.45)), Color(0.6, 0.45, 0.25), Vector3(0, 2.05, 0), body)
 	carry_mesh.visible = false
 	name_label = Label3D.new()
 	name_label.text = data["name"]
@@ -425,8 +524,21 @@ func _run_task(hours: float) -> bool:
 				activity = "Chopping a tree"
 				working_anim = true
 				tgt.chop_progress += hours * skill_mult("Chop")
+				practice("Chop", hours)
 				if tgt.chop_progress >= 2.0:
 					world.fell_tree(tgt)
+					_done()
+				return false
+			return true
+		"plant":
+			activity = "Going to plant a sapling"
+			if move_to(tgt.global_position, hours, 1.0):
+				activity = "Planting a sapling"
+				working_anim = true
+				task["t"] = task.get("t", 0.0) + hours * skill_mult("Chop")
+				practice("Chop", hours * 0.5)
+				if task["t"] >= 0.4:
+					tgt.plant()
 					_done()
 				return false
 			return true
@@ -442,6 +554,7 @@ func _run_task(hours: float) -> bool:
 					Game.stock.wood -= 1
 					task["took"] = true
 				task["t"] = task.get("t", 0.0) + hours * skill_mult("Chop")
+				practice("Chop", hours)
 				if task["t"] >= 0.6:
 					Game.stock.firewood += 3
 					task = {}
@@ -499,6 +612,7 @@ func _run_task(hours: float) -> bool:
 				activity = "Building the %s" % tgt.label.to_lower()
 				working_anim = true
 				tgt.progress += hours * skill_mult("Build")
+				practice("Build", hours)
 				tgt.set_build_fraction(tgt.progress / tgt.work_needed)
 				task["t"] = task.get("t", 0.0) + hours
 				if tgt.progress >= tgt.work_needed:
@@ -515,6 +629,7 @@ func _run_task(hours: float) -> bool:
 					activity = "Picking berries"
 					working_anim = true
 					task["t"] = task.get("t", 0.0) + hours * skill_mult("Forage")
+					practice("Forage", hours)
 					if task["t"] >= 0.6:
 						if tgt.berries > 0:
 							tgt.berries -= 1
@@ -536,7 +651,7 @@ func _run_task(hours: float) -> bool:
 				if carrying.is_empty():
 					activity = "Butchering the deer"
 					if move_to(tgt.global_position, hours, 1.2):
-						_carry("meat", "food", 6, Color(0.55, 0.25, 0.2))
+						_carry("meat", "food", world.meat_yield(), Color(0.55, 0.25, 0.2))
 						carrying["furs"] = 1
 						world.remove_deer(tgt)
 						task.erase("target")
@@ -548,7 +663,8 @@ func _run_task(hours: float) -> bool:
 				activity = "Aiming at a deer"
 				task["t"] = task.get("t", 0.0) + hours
 				if task["t"] >= 0.4:
-					var chance := 0.75 if has_skill("Hunting") else 0.3
+					var chance := clampf(0.15 + level("Hunting") * 0.045, 0.15, 0.95)
+					practice("Hunt", 1.0)
 					if randf() < chance:
 						world.kill_deer(tgt, self)
 						task["t"] = 0.0
@@ -565,6 +681,7 @@ func _run_task(hours: float) -> bool:
 				if t == "sow":
 					activity = "Sowing the field"
 					tgt.sow_progress += hours * skill_mult("Farm")
+					practice("Farm", hours)
 					if tgt.sow_progress >= tgt.work_needed:
 						tgt.sown = true
 						tgt.growth = 0.05
@@ -574,8 +691,9 @@ func _run_task(hours: float) -> bool:
 				else:
 					activity = "Harvesting"
 					task["t"] = task.get("t", 0.0) + hours * skill_mult("Farm")
+					practice("Farm", hours)
 					if task["t"] >= 2.5:
-						world.harvest_field(tgt)
+						world.harvest_field(tgt, self)
 						_done()
 				return false
 			return true
@@ -584,6 +702,7 @@ func _run_task(hours: float) -> bool:
 			if task.get("tracking", false) and world.deer.any(func(d): return d.alive and d.visible and d.position.distance_to(position) < 25.0):
 				task = {}
 				return false
+			practice("Scout", hours * 0.5)
 			if move_to(task["pos"], hours, 1.5):
 				task = {}
 				return false
@@ -599,17 +718,26 @@ func _animate(hours: float, moving: bool, working: bool) -> void:
 	lying = lerpf(lying, target_lie, clampf(dt * 4.0, 0.0, 1.0))
 	body.rotation.x = -lying * PI / 2
 	body.position.y = lying * 0.25
+	var arm_l: Node3D = body.get_meta("arm_l")
+	var carrying_now := not carrying.is_empty()
 	if moving and not sleeping:
 		var s := sin(anim_t * 9.0)
 		leg_l.rotation.x = s * 0.6
 		leg_r.rotation.x = -s * 0.6
-		body.position.y = absf(s) * 0.06
-		arm_tool.rotation.x = -s * 0.4
+		body.position.y = absf(s) * 0.05
+		if carrying_now:
+			arm_l.rotation.x = -2.6
+			arm_tool.rotation.x = -2.6
+		else:
+			arm_l.rotation.x = -s * 0.5
+			arm_tool.rotation.x = s * 0.4
 	elif working:
-		leg_l.rotation.x = 0
-		leg_r.rotation.x = 0
-		arm_tool.rotation.x = -1.2 + absf(sin(anim_t * 5.0)) * 1.8
+		leg_l.rotation.x = 0.15
+		leg_r.rotation.x = -0.1
+		arm_l.rotation.x = -0.6
+		arm_tool.rotation.x = -1.6 + absf(sin(anim_t * 5.0)) * 1.9
 	else:
-		leg_l.rotation.x = 0
-		leg_r.rotation.x = 0
-		arm_tool.rotation.x = lerpf(arm_tool.rotation.x, 0.0, 0.2)
+		leg_l.rotation.x = lerpf(leg_l.rotation.x, 0.0, 0.2)
+		leg_r.rotation.x = lerpf(leg_r.rotation.x, 0.0, 0.2)
+		arm_l.rotation.x = lerpf(arm_l.rotation.x, -2.6 if carrying_now else 0.0, 0.2)
+		arm_tool.rotation.x = lerpf(arm_tool.rotation.x, -2.6 if carrying_now else 0.0, 0.2)

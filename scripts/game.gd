@@ -44,8 +44,8 @@ const ARCHETYPES := {
 		"climate": "Warm, wet", "twist": "Long growing season; storms and fever", "note": "warm. marshy",
 		"hills": 0.4, "trees": 0.55, "temp": 4.0, "stream_dist": 0.3, "fertile": 1.2},
 	"cliff": {"title": ["Cliff Meadow", "Gull Headland", "Windy Point"], "terrain": "High headland, open grass",
-		"climate": "Windy", "twist": "Open grazing; fresh water a long walk", "note": "fine view. water far",
-		"hills": 0.8, "trees": 0.3, "temp": -2.0, "stream_dist": 0.6, "fertile": 1.0},
+		"climate": "Windy, dry", "twist": "Open grazing; thin dry soil; fresh water a long walk", "note": "fine view. water far",
+		"hills": 0.8, "trees": 0.3, "temp": -2.0, "stream_dist": 0.6, "fertile": 0.8},
 }
 
 var world_seed: int = 0
@@ -121,14 +121,34 @@ func _generate_roster() -> void:
 		while s2 == s1:
 			s2 = SKILLS[rng.randi_range(0, SKILLS.size() - 1)]
 		var traits := TRAITS.keys()
+		# everyone can do everything: mostly balanced 3-7, with two stronger areas 10-14 and 7-11
+		var levels := {}
+		for sk in SKILLS:
+			levels[sk] = rng.randi_range(3, 7)
+		levels[s1] = rng.randi_range(10, 14)
+		levels[s2] = rng.randi_range(7, 11)
 		roster.append({
 			"name": "%s %s" % [given, sur],
 			"skills": [s1, s2],
+			"levels": levels,
+			"xp": {},
 			"trait": traits[rng.randi_range(0, traits.size() - 1)],
 			"skin": Color.from_hsv(rng.randf_range(0.04, 0.09), rng.randf_range(0.25, 0.6), rng.randf_range(0.35, 0.95)),
 			"hair": Color.from_hsv(rng.randf_range(0.02, 0.12), rng.randf_range(0.2, 0.8), rng.randf_range(0.1, 0.8)),
 			"height": rng.randf_range(0.92, 1.08),
 		})
+
+
+static func skill_word(level: int) -> String:
+	if level >= 17:
+		return "master"
+	if level >= 13:
+		return "expert"
+	if level >= 9:
+		return "skilled"
+	if level >= 5:
+		return "fair"
+	return "novice"
 
 
 func season_index() -> int:
