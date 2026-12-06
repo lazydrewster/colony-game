@@ -1,0 +1,226 @@
+extends Node
+## Global game state: seed, chosen landing site, roster, clock, stockpile and log.
+
+signal day_started(day: int)
+signal hour_changed(hour: int)
+signal speed_changed(level: int)
+signal message(text: String, kind: String)
+
+const DAY_SECONDS := 180.0          # real seconds per in-game day at 1x speed
+const DAYS_PER_SEASON := 5
+const SEASONS := ["Spring", "Summer", "Autumn", "Winter"]
+const SPEEDS := [0.0, 1.0, 2.0, 3.0, 6.0, 12.0]  # index 0 is paused
+const FIRST_FROST_DAY := 14
+const START_HOUR := 7.0
+
+const SKILLS := ["Woodcutting", "Building", "Farming", "Hunting", "Foraging", "Scouting"]
+const TRAITS := {
+	"Hardy": "Shrugs off the cold.",
+	"Quick": "Walks faster than most.",
+	"Strong back": "Carries twice as much.",
+	"Big eater": "Gets hungry sooner.",
+	"Light sleeper": "Sleeps badly away from others.",
+	"Cheerful": "Mood is a little higher.",
+	"Gloomy": "Mood is a little lower.",
+	"Night owl": "Goes to bed late, rises late.",
+}
+const GIVEN := ["Ada", "Tomas", "Elin", "Bram", "Wren", "Hollis", "Mara", "Jory", "Sefa", "Odo",
+	"Ilse", "Corin", "Nell", "Ansel", "Tilde", "Rook", "Petra", "Lev", "Maud", "Edric",
+	"Brin", "Isolde", "Garret", "Fen", "Rosalind", "Silas", "Hedda", "Oren", "Lina", "Caspar"]
+const SUR_A := ["Ash", "Thorn", "Mill", "Fen", "Hart", "Brook", "Wex", "Cold", "Marl", "Rye", "Stone", "Haw"]
+const SUR_B := ["ford", "well", "wick", "by", "ley", "more", "ton", "hurst", "dale", "croft", "low", "mere"]
+
+const ARCHETYPES := {
+	"flats": {"title": ["Rivermouth Flats", "Delta Reach", "Reedmouth"], "terrain": "Flat, wide river delta",
+		"climate": "Mild", "twist": "Best farmland; spring floods", "note": "good soil, floods?",
+		"hills": 0.25, "trees": 0.45, "temp": 0.0, "stream_dist": 0.25, "fertile": 1.4},
+	"hills": {"title": ["Pine Hills", "Timber Rise", "Ridgewood"], "terrain": "Rolling hills, thick forest",
+		"climate": "Mild", "twist": "Rich timber and stone; slow hauling uphill", "note": "trees! steep though",
+		"hills": 1.6, "trees": 1.0, "temp": -1.0, "stream_dist": 0.35, "fertile": 0.9},
+	"inlet": {"title": ["Cold Inlet", "Grey Sound", "Sealrock Fjord"], "terrain": "Rocky fjord",
+		"climate": "Cold, long winters", "twist": "Rich game and furs; short growing season", "note": "cold. many deer",
+		"hills": 1.2, "trees": 0.6, "temp": -5.0, "stream_dist": 0.3, "fertile": 0.7},
+	"bay": {"title": ["Warm Bay", "Sunward Cove", "Marsh Haven"], "terrain": "Sandy bay, marsh behind",
+		"climate": "Warm, wet", "twist": "Long growing season; storms and fever", "note": "warm. marshy",
+		"hills": 0.4, "trees": 0.55, "temp": 4.0, "stream_dist": 0.3, "fertile": 1.2},
+	"cliff": {"title": ["Cliff Meadow", "Gull Headland", "Windy Point"], "terrain": "High headland, open grass",
+		"climate": "Windy", "twist": "Open grazing; fresh water a long walk", "note": "fine view. water far",
+		"hills": 0.8, "trees": 0.3, "temp": -2.0, "stream_dist": 0.6, "fertile": 1.0},
+}
+
+var world_seed: int = 0
+var sites: Array = []              # generated landing sites
+var site: Dictionary = {}          # chosen site
+var roster: Array = []             # 14 candidates
+var chosen: Array = []             # the 8 picked settler dictionaries
+
+var time_of_day := START_HOUR      # hours 0..24
+var day := 1
+var speed_level := 1
+var prev_speed_level := 1
+var game_over := false
+
+var stock := {"food": 0, "wood": 0, "firewood": 0, "furs": 0}
+var log_lines: Array = []
+var stats := {}                  # totals by source, for tuning
+var night_report: Array = []       # filled overnight, shown in morning digest
+
+var rng := RandomNumberGenerator.new()
+
+
+func new_world(seed_value: int = -1) -> void:
+	if seed_value < 0:
+		seed_value = randi() % 1000000
+	world_seed = seed_value
+	rng.seed = seed_value
+	_generate_sites()
+	_generate_roster()
+	time_of_day = START_HOUR
+	day = 1
+	speed_level = 1
+	game_over = false
+	stock = {"food": 0, "wood": 0, "firewood": 0, "furs": 0}
+	log_lines.clear()
+	stats.clear()
+	night_report.clear()
+
+
+func _generate_sites() -> void:
+	sites.clear()
+	var kinds := ARCHETYPES.keys()
+	# shuffle archetype order along the coast with our rng
+	for i in range(kinds.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var t = kinds[i]
+		kinds[i] = kinds[j]
+		kinds[j] = t
+	for i in kinds.size():
+		var a: Dictionary = ARCHETYPES[kinds[i]]
+		var titles: Array = a["title"]
+		sites.append({
+			"kind": kinds[i],
+			"name": titles[rng.randi_range(0, titles.size() - 1)],
+			"seed": rng.randi(),
+			"index": i,
+		}.merged(a))
+
+
+func _generate_roster() -> void:
+	roster.clear()
+	var used := {}
+	var skill_cycle := SKILLS.duplicate()
+	for i in 14:
+		var given: String = GIVEN[rng.randi_range(0, GIVEN.size() - 1)]
+		while used.has(given):
+			given = GIVEN[rng.randi_range(0, GIVEN.size() - 1)]
+		used[given] = true
+		var sur: String = SUR_A[rng.randi_range(0, SUR_A.size() - 1)] + SUR_B[rng.randi_range(0, SUR_B.size() - 1)]
+		# guarantee every skill appears at least twice in the roster
+		var s1: String = skill_cycle[i % skill_cycle.size()]
+		var s2: String = SKILLS[rng.randi_range(0, SKILLS.size() - 1)]
+		while s2 == s1:
+			s2 = SKILLS[rng.randi_range(0, SKILLS.size() - 1)]
+		var traits := TRAITS.keys()
+		roster.append({
+			"name": "%s %s" % [given, sur],
+			"skills": [s1, s2],
+			"trait": traits[rng.randi_range(0, traits.size() - 1)],
+			"skin": Color.from_hsv(rng.randf_range(0.04, 0.09), rng.randf_range(0.25, 0.6), rng.randf_range(0.35, 0.95)),
+			"hair": Color.from_hsv(rng.randf_range(0.02, 0.12), rng.randf_range(0.2, 0.8), rng.randf_range(0.1, 0.8)),
+			"height": rng.randf_range(0.92, 1.08),
+		})
+
+
+func season_index() -> int:
+	return int((day - 1) / DAYS_PER_SEASON) % 4
+
+
+func season_name() -> String:
+	return SEASONS[season_index()]
+
+
+func day_of_season() -> int:
+	return (day - 1) % DAYS_PER_SEASON + 1
+
+
+func is_night() -> bool:
+	return time_of_day < 6.0 or time_of_day >= 20.0
+
+
+func daylight() -> float:
+	# 0 at night, 1 at midday, smooth dawn and dusk
+	var t := time_of_day
+	if t < 5.0 or t > 21.0:
+		return 0.0
+	if t < 7.0:
+		return (t - 5.0) / 2.0
+	if t > 19.0:
+		return (21.0 - t) / 2.0
+	return 1.0
+
+
+func temperature() -> float:
+	var season_base: float = [11.0, 19.0, 8.0, -4.0][season_index()]
+	# slide toward the next season within a season
+	var next_base: float = [19.0, 8.0, -4.0, 11.0][season_index()]
+	var f := float(day_of_season() - 1) / DAYS_PER_SEASON
+	var base := lerpf(season_base, next_base, f * 0.6)
+	var site_off: float = site.get("temp", 0.0)
+	var daily := -cos((time_of_day - 3.0) / 24.0 * TAU) * 6.0
+	return base + site_off + daily
+
+
+func clock_string() -> String:
+	var h := int(time_of_day)
+	var m := int((time_of_day - h) * 60.0)
+	return "%02d:%02d" % [h, m]
+
+
+func date_string() -> String:
+	return "%s, day %d (day %d of the year)" % [season_name(), day_of_season(), day]
+
+
+func advance(real_delta: float) -> float:
+	## Advance the clock; returns game-hours elapsed this frame.
+	if game_over:
+		return 0.0
+	var scale: float = SPEEDS[speed_level]
+	var hours := real_delta * scale * 24.0 / DAY_SECONDS
+	var old_hour := int(time_of_day)
+	time_of_day += hours
+	if time_of_day >= 24.0:
+		time_of_day -= 24.0
+		day += 1
+		day_started.emit(day)
+	if int(time_of_day) != old_hour:
+		hour_changed.emit(int(time_of_day))
+	return hours
+
+
+func set_speed(level: int) -> void:
+	level = clampi(level, 0, SPEEDS.size() - 1)
+	if level != 0:
+		prev_speed_level = level
+	speed_level = level
+	speed_changed.emit(level)
+
+
+func toggle_pause() -> void:
+	if speed_level == 0:
+		set_speed(prev_speed_level)
+	else:
+		set_speed(0)
+
+
+func post(text: String, kind: String = "info") -> void:
+	log_lines.append("[%s %s] %s" % ["D%d" % day, clock_string(), text])
+	message.emit(text, kind)
+
+
+func food_goal() -> int:
+	# four months of food for the colony; a month is 1/12 of a 20-day year, about 1.25 food per person per day
+	return int(ceil(chosen.size() * 4.0 * 20.0 / 12.0 * 1.25))
+
+
+func firewood_goal() -> int:
+	return 40

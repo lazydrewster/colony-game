@@ -1,0 +1,475 @@
+extends CanvasLayer
+## Paper-and-ink HUD: clock and speed, stockpile and winter goal, build tools, inspector with
+## "why" chains, work priorities grid, message feed, morning digest and letters.
+
+const INK := Color(0.25, 0.18, 0.1)
+const RED := Color(0.6, 0.15, 0.08)
+const GREEN := Color(0.2, 0.42, 0.15)
+
+const Settler := preload("res://scripts/settler.gd")
+
+var world: Node
+var top_label: RichTextLabel
+var goal_label: RichTextLabel
+var speed_buttons: Array = []
+var inspector: PanelContainer
+var inspector_text: RichTextLabel
+var prio_panel: PanelContainer
+var prio_grid: GridContainer
+var feed: VBoxContainer
+var hover: Label
+var modal: PanelContainer
+var modal_title: Label
+var modal_text: RichTextLabel
+var modal_buttons: HBoxContainer
+var digest: PanelContainer
+var digest_text: RichTextLabel
+var objectives_label: RichTextLabel
+var tool_buttons := {}
+var help: PanelContainer
+var refresh := 0.0
+
+
+func _ready() -> void:
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+
+	# top bar
+	var top := _panel()
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.offset_left = 10
+	top.offset_right = -10
+	top.offset_top = 8
+	root.add_child(top)
+	var th := HBoxContainer.new()
+	th.add_theme_constant_override("separation", 14)
+	top.add_child(th)
+	top_label = _rich(false)
+	top_label.custom_minimum_size = Vector2(560, 26)
+	top_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	th.add_child(top_label)
+	var labels := ["II", "1x", "2x", "3x", "6x", "12x"]
+	for i in labels.size():
+		var b := Button.new()
+		b.text = labels[i]
+		b.toggle_mode = true
+		b.tooltip_text = "Pause (Space)" if i == 0 else "Speed %d (key %d)" % [i, i]
+		b.pressed.connect(func(): Game.set_speed(i))
+		th.add_child(b)
+		speed_buttons.append(b)
+	Game.speed_changed.connect(_on_speed)
+	_on_speed(Game.speed_level)
+
+	# goal under the top bar
+	var gp := _panel()
+	gp.position = Vector2(10, 58)
+	gp.custom_minimum_size = Vector2(330, 0)
+	root.add_child(gp)
+	var gv := VBoxContainer.new()
+	gp.add_child(gv)
+	goal_label = _rich(true)
+	goal_label.custom_minimum_size = Vector2(320, 0)
+	gv.add_child(goal_label)
+	objectives_label = _rich(true)
+	objectives_label.custom_minimum_size = Vector2(320, 0)
+	gv.add_child(objectives_label)
+
+	# build tools, left side
+	var bp := _panel()
+	bp.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+	bp.offset_left = 10
+	bp.offset_top = 20
+	root.add_child(bp)
+	var bv := VBoxContainer.new()
+	bp.add_child(bv)
+	var bt := Label.new()
+	bt.text = "Build and mark"
+	bt.add_theme_color_override("font_color", INK)
+	bv.add_child(bt)
+	var tools := [["tent", "Tent  (sleeps 2)"], ["fire", "Fire pit"], ["cabin", "Log cabin  (16 wood)"],
+		["field", "Field  (farmers only)"], ["chop", "Mark trees to chop"], ["unchop", "Unmark trees"]]
+	for t in tools:
+		var b := Button.new()
+		b.text = t[1]
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var key: String = t[0]
+		b.pressed.connect(func(): world.set_tool(key))
+		bv.add_child(b)
+		tool_buttons[key] = b
+	var pb := Button.new()
+	pb.text = "Work priorities  (P)"
+	pb.pressed.connect(toggle_priorities)
+	bv.add_child(pb)
+	var hb := Button.new()
+	hb.text = "Controls  (H)"
+	hb.pressed.connect(func(): help.visible = not help.visible)
+	bv.add_child(hb)
+
+	# inspector, right side
+	inspector = _panel()
+	inspector.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	inspector.offset_left = -400
+	inspector.offset_right = -10
+	inspector.offset_top = 58
+	inspector.visible = false
+	root.add_child(inspector)
+	inspector_text = _rich(true)
+	inspector_text.custom_minimum_size = Vector2(380, 0)
+	inspector.add_child(inspector_text)
+
+	# message feed, bottom left
+	feed = VBoxContainer.new()
+	feed.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	feed.offset_left = 12
+	feed.offset_top = -260
+	feed.offset_bottom = -40
+	feed.custom_minimum_size = Vector2(620, 220)
+	feed.alignment = BoxContainer.ALIGNMENT_END
+	feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(feed)
+	Game.message.connect(_on_message)
+
+	hover = Label.new()
+	hover.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	hover.offset_top = -34
+	hover.offset_left = -300
+	hover.offset_right = 300
+	hover.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hover.add_theme_color_override("font_color", Color(1, 0.97, 0.88))
+	hover.add_theme_color_override("font_outline_color", Color(0.1, 0.07, 0.04))
+	hover.add_theme_constant_override("outline_size", 6)
+	root.add_child(hover)
+
+	_build_priorities(root)
+	_build_modal(root)
+	_build_digest(root)
+	_build_help(root)
+
+
+func _panel() -> PanelContainer:
+	var p := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.95, 0.9, 0.78, 0.93)
+	sb.border_color = INK
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(4)
+	sb.set_content_margin_all(10)
+	p.add_theme_stylebox_override("panel", sb)
+	return p
+
+
+func _rich(fit: bool) -> RichTextLabel:
+	var r := RichTextLabel.new()
+	r.bbcode_enabled = true
+	r.fit_content = fit
+	r.scroll_active = false
+	r.add_theme_color_override("default_color", INK)
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return r
+
+
+func _on_speed(level: int) -> void:
+	for i in speed_buttons.size():
+		speed_buttons[i].set_pressed_no_signal(i == level)
+
+
+func _process(delta: float) -> void:
+	refresh += delta
+	if refresh < 0.2:
+		return
+	refresh = 0.0
+	var temp := Game.temperature()
+	var night := " · Night" if Game.is_night() else ""
+	top_label.text = "[b]%s[/b] · %s%s · %d°C      Food [b]%d[/b] · Wood [b]%d[/b] · Firewood [b]%d[/b] · Furs [b]%d[/b]" % [
+		Game.date_string(), Game.clock_string(), night, roundi(temp), Game.stock.food, Game.stock.wood, Game.stock.firewood, Game.stock.furs]
+	var fg := Game.food_goal()
+	var wg := Game.firewood_goal()
+	var days_left := Game.FIRST_FROST_DAY - Game.day
+	goal_label.text = "[b]Before the first frost[/b] (%s)\nStock four months of food and firewood.\n%s Food %d / %d\n%s Firewood %d / %d" % [
+		"in %d days" % days_left if days_left > 0 else "it has come",
+		_check(Game.stock.food >= fg), Game.stock.food, fg, _check(Game.stock.firewood >= wg), Game.stock.firewood, wg]
+	var o: Dictionary = world.objectives
+	objectives_label.text = "[color=#5a4630]%s Put up tents\n%s Build a fire pit\n%s Mark trees to chop\n%s Plant and harvest a field\n%s Build a log cabin[/color]" % [
+		_check(o.has("tent")), _check(o.has("fire")), _check(o.has("chop")), _check(o.has("harvest")), _check(o.has("cabin"))]
+	if inspector.visible:
+		show_inspector(world.selected)
+	if prio_panel.visible:
+		_refresh_priorities()
+
+
+func _check(b: bool) -> String:
+	return "[color=#2f6b20]✔[/color]" if b else "☐"
+
+
+func hover_text(t: String) -> void:
+	hover.text = t
+
+
+func _on_message(text: String, kind: String) -> void:
+	var l := Label.new()
+	l.text = "%s %s · %s" % ["D%d" % Game.day, Game.clock_string(), text]
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD
+	l.custom_minimum_size = Vector2(620, 0)
+	var c := Color(1, 0.97, 0.88)
+	if kind == "warn":
+		c = Color(1, 0.75, 0.55)
+	elif kind == "good":
+		c = Color(0.8, 1, 0.7)
+	l.add_theme_color_override("font_color", c)
+	l.add_theme_color_override("font_outline_color", Color(0.1, 0.07, 0.04))
+	l.add_theme_constant_override("outline_size", 6)
+	feed.add_child(l)
+	while feed.get_child_count() > 7:
+		feed.get_child(0).free()
+	var tw := create_tween()
+	tw.tween_interval(14.0)
+	tw.tween_property(l, "modulate:a", 0.0, 2.0)
+	tw.tween_callback(l.queue_free)
+
+
+func show_inspector(o: Node) -> void:
+	if o == null or not is_instance_valid(o):
+		inspector.visible = false
+		return
+	inspector.visible = true
+	if o.has_method("mood_reasons"):
+		inspector_text.text = _settler_text(o)
+	elif o.has_method("describe"):
+		var lines: PackedStringArray = o.describe().split("\n", true, 1)
+		inspector_text.text = "[font_size=19][b]%s[/b][/font_size]\n%s" % [lines[0], lines[1] if lines.size() > 1 else ""]
+	else:
+		inspector.visible = false
+
+
+func _bar(v: float) -> String:
+	var n := int(round(clampf(v, 0, 1) * 10))
+	var col := "#2f6b20" if v > 0.5 else ("#a06010" if v > 0.25 else "#a02010")
+	return "[color=%s]%s[/color][color=#b0a080]%s[/color]" % [col, "■".repeat(n), "■".repeat(10 - n)]
+
+
+func _settler_text(s: Node) -> String:
+	var d: Dictionary = s.data
+	var t := "[font_size=19][b]%s[/b][/font_size]\n" % d["name"]
+	t += "Skills: %s, %s · Trait: %s\n[i]%s[/i]\n\n" % [d["skills"][0], d["skills"][1], d["trait"], Game.TRAITS[d["trait"]]]
+	t += "[b]Now:[/b] %s\n" % s.activity
+	if s.injured_hours > 0:
+		t += "[color=#a02010]Injured: working slowly for %d more hours[/color]\n" % int(s.injured_hours)
+	t += "\nFood   %s\nRest    %s\n" % [_bar(s.food), _bar(s.rest)]
+	var w: Dictionary = s.warmth_breakdown()
+	var cold: bool = w["temp"] < 6.0
+	t += "Warmth %s  [color=%s]%s (feels %d°C)[/color]\n" % [_bar(clampf((w["temp"] + 5.0) / 25.0, 0, 1)), "#a02010" if cold else "#2f6b20", "Cold" if cold else "Warm enough", roundi(w["temp"])]
+	t += "[color=#6a5640]   why: %s[/color]\n" % ", ".join(w["parts"])
+	t += "\n[b]Mood %d[/b]\n" % s.mood()
+	for r in s.mood_reasons():
+		if r[0] == "Baseline":
+			continue
+		var c := "#2f6b20" if r[1] > 0 else "#a02010"
+		t += "[color=%s]%+d[/color]  %s\n" % [c, r[1], r[0]]
+	t += "\n[b]Bed:[/b] %s\n" % (s.bed.label if s.bed else "none, sleeps on the ground by the fire")
+	t += "\n[color=#6a5640]F to follow · Right-click a tree, deer, crate, blueprint or the ground to give a direct order (costs mood).[/color]"
+	return t
+
+
+# ------------------------------------------------------------------ priorities grid
+
+func _build_priorities(root: Control) -> void:
+	prio_panel = _panel()
+	prio_panel.set_anchors_preset(Control.PRESET_CENTER)
+	prio_panel.offset_left = -390
+	prio_panel.offset_right = 390
+	prio_panel.offset_top = -230
+	prio_panel.visible = false
+	root.add_child(prio_panel)
+	var v := VBoxContainer.new()
+	prio_panel.add_child(v)
+	var t := Label.new()
+	t.text = "Work priorities: 1 = do first, 4 = do last, blank = never.  Click a cell to change it. Skilled jobs are in bold."
+	t.add_theme_color_override("font_color", INK)
+	v.add_child(t)
+	prio_grid = GridContainer.new()
+	prio_grid.columns = 8
+	v.add_child(prio_grid)
+	var close := Button.new()
+	close.text = "Close"
+	close.pressed.connect(toggle_priorities)
+	v.add_child(close)
+
+
+func toggle_priorities() -> void:
+	prio_panel.visible = not prio_panel.visible
+	if prio_panel.visible:
+		_rebuild_priorities()
+
+
+func _rebuild_priorities() -> void:
+	for c in prio_grid.get_children():
+		c.free()
+	var head := Label.new()
+	head.text = "Settler"
+	head.add_theme_color_override("font_color", INK)
+	prio_grid.add_child(head)
+	for wt in Settler.WORK_TYPES:
+		var l := Label.new()
+		l.text = wt
+		l.custom_minimum_size = Vector2(72, 0)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.add_theme_color_override("font_color", INK)
+		prio_grid.add_child(l)
+	for s in world.settlers:
+		var nl := Button.new()
+		nl.text = s.data["name"]
+		nl.flat = true
+		nl.add_theme_color_override("font_color", INK)
+		nl.pressed.connect(func(): world.select(s); world.cam.follow = s)
+		prio_grid.add_child(nl)
+		for wt in Settler.WORK_TYPES:
+			var b := Button.new()
+			b.custom_minimum_size = Vector2(72, 28)
+			b.set_meta("s", s)
+			b.set_meta("wt", wt)
+			b.pressed.connect(func():
+				var p: int = s.priorities[wt]
+				if wt == "Farm" and not s.has_skill("Farming"):
+					Game.post("%s doesn't know how to farm. Knowledge lives in people." % s.data["name"], "warn")
+					return
+				s.priorities[wt] = (p + 1) % 5
+				_refresh_priorities())
+			prio_grid.add_child(b)
+	_refresh_priorities()
+
+
+func _refresh_priorities() -> void:
+	for b in prio_grid.get_children():
+		if not b.has_meta("wt"):
+			continue
+		var s = b.get_meta("s")
+		var wt: String = b.get_meta("wt")
+		var p: int = s.priorities[wt]
+		b.text = str(p) if p > 0 else ""
+		var skilled: bool = Settler.WORK_SKILL.has(wt) and s.has_skill(Settler.WORK_SKILL[wt])
+		b.add_theme_font_size_override("font_size", 18 if skilled else 14)
+		b.modulate = Color(1, 0.9, 0.7) if skilled else Color(1, 1, 1)
+
+
+# ------------------------------------------------------------------ letters, digest, choices
+
+func _build_modal(root: Control) -> void:
+	modal = _panel()
+	modal.set_anchors_preset(Control.PRESET_CENTER)
+	modal.offset_left = -300
+	modal.offset_right = 300
+	modal.offset_top = -200
+	modal.visible = false
+	root.add_child(modal)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	modal.add_child(v)
+	modal_title = Label.new()
+	modal_title.add_theme_font_size_override("font_size", 24)
+	modal_title.add_theme_color_override("font_color", INK)
+	v.add_child(modal_title)
+	modal_text = _rich(true)
+	modal_text.custom_minimum_size = Vector2(580, 0)
+	v.add_child(modal_text)
+	modal_buttons = HBoxContainer.new()
+	modal_buttons.add_theme_constant_override("separation", 10)
+	v.add_child(modal_buttons)
+
+
+func show_letter(title: String, text: String) -> void:
+	show_choice(title, text, ["Continue"], func(_i): pass)
+
+
+func show_choice(title: String, text: String, options: Array, cb: Callable) -> void:
+	if world.autoplay:
+		cb.call(0)
+		return
+	var was := Game.speed_level
+	Game.set_speed(0)
+	modal_title.text = title
+	modal_text.text = text
+	for c in modal_buttons.get_children():
+		c.free()
+	for i in options.size():
+		var b := Button.new()
+		b.text = options[i]
+		b.custom_minimum_size = Vector2(0, 38)
+		b.pressed.connect(func():
+			modal.visible = false
+			cb.call(i)
+			Game.set_speed(maxi(was, 1)))
+		modal_buttons.add_child(b)
+	modal.visible = true
+
+
+func _build_digest(root: Control) -> void:
+	digest = _panel()
+	digest.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	digest.offset_left = -330
+	digest.offset_right = 330
+	digest.offset_top = 70
+	digest.visible = false
+	root.add_child(digest)
+	var v := VBoxContainer.new()
+	digest.add_child(v)
+	var t := Label.new()
+	t.text = "Morning digest"
+	t.add_theme_font_size_override("font_size", 20)
+	t.add_theme_color_override("font_color", INK)
+	v.add_child(t)
+	digest_text = _rich(true)
+	digest_text.custom_minimum_size = Vector2(640, 0)
+	v.add_child(digest_text)
+	var b := Button.new()
+	b.text = "Got it"
+	b.pressed.connect(func(): digest.visible = false)
+	v.add_child(b)
+
+
+func show_digest(head: String, lines: Array) -> void:
+	var t := "[b]%s[/b]\n" % head
+	for l in lines:
+		t += "• %s\n" % l
+	digest_text.text = t
+	digest.visible = true
+	var tw := create_tween()
+	tw.tween_interval(25.0)
+	tw.tween_callback(func(): digest.visible = false)
+
+
+func _build_help(root: Control) -> void:
+	help = _panel()
+	help.set_anchors_preset(Control.PRESET_CENTER)
+	help.offset_left = -280
+	help.offset_right = 280
+	help.offset_top = -200
+	root.add_child(help)
+	var v := VBoxContainer.new()
+	help.add_child(v)
+	var r := _rich(true)
+	r.custom_minimum_size = Vector2(540, 0)
+	r.text = """[font_size=20][b]Landfall[/b][/font_size]
+Your settlers have rowed the supplies ashore. Get them through their first nights and ready for winter.
+
+[b]Camera[/b]  WASD or arrows to pan · mouse wheel to zoom · Q and E to rotate · middle-drag to pan (Shift+middle-drag rotates) · F follows the selected settler
+[b]Time[/b]  Space pauses · 1 to 5 set the speed
+[b]Select[/b]  Left-click a settler or object to see what it is doing and why
+[b]Orders[/b]  With a settler selected, right-click a tree, deer, crate, blueprint or the ground. Direct orders cost them a little mood.
+[b]Build[/b]  Pick a building on the left, click to place (Shift for several, R to rotate). Builders bring wood and put it up.
+[b]Work[/b]  Settlers choose jobs from their priorities (P). Skilled work is faster; only farmers can farm.
+
+Fog of war: the land beyond what your people have seen is still the navigator's chart. Walk it back by scouting.
+Press H to close this."""
+	v.add_child(r)
+	var b := Button.new()
+	b.text = "Start"
+	b.pressed.connect(func(): help.visible = false)
+	v.add_child(b)
+	help.visible = not world.autoplay
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event.pressed and not event.echo and event.keycode == KEY_H:
+		help.visible = not help.visible

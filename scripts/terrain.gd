@@ -1,0 +1,203 @@
+extends RefCounted
+## Heightmap terrain generated from the landing site's seed and archetype.
+## The sea lies to the west (low x); the landing beach is at the middle of the coast.
+
+const SIZE := 256           # metres per side
+const RES := 1.0            # heightmap sample spacing
+const N := SIZE + 1
+
+var heights := PackedFloat32Array()
+var coast_x := PackedFloat32Array()    # coastline x per integer z
+var stream_z := PackedFloat32Array()   # stream centre z per integer x
+var stream_start_x := 0.0
+var landing := Vector3.ZERO
+var arche: Dictionary
+var noise := FastNoiseLite.new()
+var detail := FastNoiseLite.new()
+var coast_noise := FastNoiseLite.new()
+
+
+func generate(site: Dictionary) -> void:
+	arche = site
+	var s: int = site["seed"]
+	noise.seed = s
+	noise.frequency = 0.012
+	noise.fractal_octaves = 4
+	detail.seed = s + 1
+	detail.frequency = 0.08
+	coast_noise.seed = s + 2
+	coast_noise.frequency = 0.02
+	coast_x.resize(N)
+	for z in N:
+		coast_x[z] = 34.0 + coast_noise.get_noise_1d(z) * 10.0
+		# a gentle cove around the landing beach
+		var dz := absf(z - SIZE * 0.5)
+		coast_x[z] -= maxf(0.0, 14.0 - dz) * 0.5
+	var sd: float = site["stream_dist"]
+	var base_z := SIZE * 0.5 + 20.0 + sd * 70.0
+	stream_start_x = coast_x[int(clampf(base_z, 0, SIZE))]
+	stream_z.resize(N)
+	for x in N:
+		stream_z[x] = base_z + coast_noise.get_noise_1d(x * 1.7 + 500.0) * 14.0
+	heights.resize(N * N)
+	for z in N:
+		for x in N:
+			heights[z * N + x] = _raw_height(x, z)
+	var lz := int(SIZE * 0.5)
+	landing = Vector3(coast_x[lz] + 6.0, 0.0, lz)
+	landing.y = height_at(landing.x, landing.z)
+
+
+func _raw_height(x: float, z: float) -> float:
+	var hills: float = arche["hills"]
+	var cx := coast_x[clampi(int(z), 0, SIZE)]
+	var d := x - cx    # distance inland from the coastline
+	var h: float
+	if d < 0.0:
+		h = d * 0.25 - 0.3                     # sea floor
+	else:
+		h = 0.6 + minf(d, 14.0) * 0.12          # beach ramp
+		var inland := smoothstep(6.0, 40.0, d)
+		h += inland * (2.0 + (noise.get_noise_2d(x, z) * 0.5 + 0.5) * 9.0 * hills)
+		if arche["kind"] == "cliff":
+			var dz := absf(z - SIZE * 0.5)
+			var cove := smoothstep(10.0, 22.0, dz)
+			h += smoothstep(4.0, 12.0, d) * 7.0 * cove
+		if arche["kind"] == "inlet":
+			var dz2 := absf(z - SIZE * 0.5)
+			h += smoothstep(18.0, 50.0, dz2) * smoothstep(0.0, 20.0, d) * 10.0
+	h += detail.get_noise_2d(x, z) * 0.25
+	# carve the stream
+	if x >= cx - 4.0:
+		var sz := stream_z[clampi(int(x), 0, SIZE)]
+		var dist := absf(z - sz)
+		var carve := 1.0 - smoothstep(1.5, 7.0, dist)
+		var bed := 0.25 + maxf(0.0, (x - cx)) * 0.02
+		h = lerpf(h, minf(h, bed), carve)
+	return h
+
+
+func height_at(x: float, z: float) -> float:
+	x = clampf(x, 0.0, SIZE - 0.001)
+	z = clampf(z, 0.0, SIZE - 0.001)
+	var ix := int(x)
+	var iz := int(z)
+	var fx := x - ix
+	var fz := z - iz
+	var h00 := heights[iz * N + ix]
+	var h10 := heights[iz * N + ix + 1]
+	var h01 := heights[(iz + 1) * N + ix]
+	var h11 := heights[(iz + 1) * N + ix + 1]
+	return lerpf(lerpf(h00, h10, fx), lerpf(h01, h11, fx), fz)
+
+
+func slope_at(x: float, z: float) -> float:
+	var dx := height_at(x + 1.0, z) - height_at(x - 1.0, z)
+	var dz := height_at(x, z + 1.0) - height_at(x, z - 1.0)
+	return Vector2(dx, dz).length() * 0.5
+
+
+func is_land(x: float, z: float) -> bool:
+	return height_at(x, z) > 0.35 and x > 1.0 and z > 1.0 and x < SIZE - 1.0 and z < SIZE - 1.0
+
+
+func in_stream(x: float, z: float) -> bool:
+	if x < coast_x[clampi(int(z), 0, SIZE)]:
+		return false
+	return absf(z - stream_z[clampi(int(x), 0, SIZE)]) < 2.2
+
+
+func ground_color(x: float, z: float) -> Color:
+	var h := height_at(x, z)
+	var sl := slope_at(x, z)
+	var sand := Color(0.8, 0.72, 0.54)
+	var grass := Color(0.36, 0.48, 0.24)
+	var dry := Color(0.52, 0.52, 0.3)
+	var rock := Color(0.55, 0.52, 0.48)
+	var mud := Color(0.42, 0.36, 0.26)
+	var c := grass.lerp(dry, clampf(detail.get_noise_2d(x * 0.3, z * 0.3) * 0.8 + 0.3, 0.0, 1.0))
+	if arche["kind"] == "inlet":
+		c = c.lerp(Color(0.45, 0.5, 0.38), 0.5)
+	if arche["kind"] == "bay":
+		c = c.lerp(Color(0.38, 0.52, 0.3), 0.3)
+	c = sand.lerp(c, smoothstep(1.0, 2.2, h))
+	c = c.lerp(rock, smoothstep(0.45, 0.9, sl))
+	if absf(z - stream_z[clampi(int(x), 0, SIZE)]) < 3.5 and x > coast_x[clampi(int(z), 0, SIZE)]:
+		c = c.lerp(mud, 0.5)
+	if h < 0.2:
+		c = sand.darkened(0.25)
+	return c
+
+
+func build_mesh(step: float = 1.5) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cells := int(SIZE / step)
+	for zi in cells + 1:
+		for xi in cells + 1:
+			var x := xi * step
+			var z := zi * step
+			st.set_color(ground_color(x, z))
+			st.set_uv(Vector2(x, z) / SIZE)
+			st.add_vertex(Vector3(x, height_at(x, z), z))
+	var row := cells + 1
+	for zi in cells:
+		for xi in cells:
+			var i := zi * row + xi
+			st.add_index(i)
+			st.add_index(i + 1)
+			st.add_index(i + row)
+			st.add_index(i + 1)
+			st.add_index(i + row + 1)
+			st.add_index(i + row)
+	st.generate_normals()
+	return st.commit()
+
+
+func build_stream_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pts := []
+	var x := 0.0
+	while x <= SIZE:
+		var z := stream_z[int(x)]
+		var bed := height_at(x, z)
+		pts.append(Vector3(x, maxf(bed + 0.3, 0.02), z))
+		x += 2.0
+	for i in pts.size() - 1:
+		var a: Vector3 = pts[i]
+		var b: Vector3 = pts[i + 1]
+		var w := 2.4
+		var v := [a + Vector3(0, 0, -w), a + Vector3(0, 0, w), b + Vector3(0, 0, -w), b + Vector3(0, 0, w)]
+		for idx in [0, 2, 1, 1, 2, 3]:
+			st.set_uv(Vector2(v[idx].x / 8.0, (v[idx].z - a.z) / 4.8 + 0.5))
+			st.add_vertex(v[idx])
+	st.generate_normals()
+	return st.commit()
+
+
+func ray_pick(origin: Vector3, dir: Vector3) -> Variant:
+	## March a camera ray against the heightmap; returns the hit point or null.
+	var t := 0.0
+	var step := 1.0
+	var prev := origin
+	for i in 1200:
+		var p := origin + dir * t
+		if p.x >= -20 and p.z >= -20 and p.x <= SIZE + 20 and p.z <= SIZE + 20:
+			var h := maxf(height_at(p.x, p.z), 0.0)
+			if p.y <= h:
+				# refine between prev and p
+				var lo := prev
+				var hi := p
+				for k in 8:
+					var mid := (lo + hi) * 0.5
+					if mid.y <= maxf(height_at(mid.x, mid.z), 0.0):
+						hi = mid
+					else:
+						lo = mid
+				return hi
+		prev = p
+		t += step
+		if p.y < -5.0:
+			break
+	return null
