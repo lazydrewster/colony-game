@@ -12,6 +12,7 @@ var stream_z := PackedFloat32Array()   # stream centre z per integer x
 var stream_start_x := 0.0
 var landing := Vector3.ZERO
 var arche: Dictionary
+var wells: Array[Vector2] = []    # wells water the ground right around them
 var noise := FastNoiseLite.new()
 var detail := FastNoiseLite.new()
 var coast_noise := FastNoiseLite.new()
@@ -38,7 +39,7 @@ func generate(site: Dictionary) -> void:
 	stream_start_x = coast_x[int(clampf(base_z, 0, SIZE))]
 	stream_z.resize(N)
 	for x in N:
-		stream_z[x] = base_z + coast_noise.get_noise_1d(x * 1.7 + 500.0) * 14.0
+		stream_z[x] = base_z + coast_noise.get_noise_1d(x * 0.8 + 500.0) * 16.0
 	heights.resize(N * N)
 	for z in N:
 		for x in N:
@@ -71,7 +72,7 @@ func _raw_height(x: float, z: float) -> float:
 	if x >= cx - 4.0:
 		var sz := stream_z[clampi(int(x), 0, SIZE)]
 		var dist := absf(z - sz)
-		var carve := 1.0 - smoothstep(1.5, 7.0, dist)
+		var carve := 1.0 - smoothstep(3.0, 9.0, dist)
 		var bed := 0.25 + maxf(0.0, (x - cx)) * 0.02
 		h = lerpf(h, minf(h, bed), carve)
 	return h
@@ -104,7 +105,7 @@ func is_land(x: float, z: float) -> bool:
 func in_stream(x: float, z: float) -> bool:
 	if x < coast_x[clampi(int(z), 0, SIZE)]:
 		return false
-	return absf(z - stream_z[clampi(int(x), 0, SIZE)]) < 2.2
+	return absf(z - stream_z[clampi(int(x), 0, SIZE)]) < 3.4
 
 
 func fertility(x: float, z: float) -> float:
@@ -120,7 +121,25 @@ func fertility(x: float, z: float) -> float:
 	f -= (1.0 - smoothstep(1.2, 2.4, h)) * 0.6
 	f += detail.get_noise_2d(x * 0.4 + 300.0, z * 0.4) * 0.35
 	f *= float(arche["fertile"])
+	for w in wells:
+		f += 0.3 * clampf(1.0 - Vector2(x, z).distance_to(w) / 9.0, 0.0, 1.0)
 	return clampf(f, 0.15, 1.6)
+
+
+const FERT_BANDS := [
+	[0.45, Color(0.62, 0.12, 0.1), "very poor"],
+	[0.7, Color(0.9, 0.45, 0.12), "poor"],
+	[0.95, Color(0.95, 0.85, 0.25), "fair"],
+	[1.2, Color(0.45, 0.78, 0.2), "good"],
+	[99.0, Color(0.05, 0.42, 0.12), "rich"],
+]
+
+
+static func fert_band(f: float) -> int:
+	for i in FERT_BANDS.size():
+		if f < FERT_BANDS[i][0]:
+			return i
+	return FERT_BANDS.size() - 1
 
 
 func near_stream(x: float, z: float, r: float) -> bool:
@@ -129,13 +148,11 @@ func near_stream(x: float, z: float, r: float) -> bool:
 
 func fertility_image() -> Image:
 	var img := Image.create(SIZE / 2, SIZE / 2, false, Image.FORMAT_RGB8)
-	var poor := Color(0.75, 0.35, 0.2)
-	var mid := Color(0.85, 0.75, 0.3)
-	var rich := Color(0.2, 0.55, 0.15)
+	# clear bands, not a smooth blend, so a glance tells good ground from bad
 	for j in SIZE / 2:
 		for i in SIZE / 2:
 			var f := fertility(i * 2.0, j * 2.0)
-			var c := poor.lerp(mid, clampf(f / 0.9, 0, 1)) if f < 0.9 else mid.lerp(rich, clampf((f - 0.9) / 0.6, 0, 1))
+			var c: Color = FERT_BANDS[fert_band(f)][1]
 			img.set_pixel(i, j, c)
 	return img
 
@@ -143,7 +160,7 @@ func fertility_image() -> Image:
 func ground_color(x: float, z: float) -> Color:
 	var h := height_at(x, z)
 	var sl := slope_at(x, z)
-	var sand := Color(0.8, 0.72, 0.54)
+	var sand := Color(0.86, 0.77, 0.56)
 	var grass := Color(0.36, 0.48, 0.24)
 	var dry := Color(0.52, 0.52, 0.3)
 	var rock := Color(0.55, 0.52, 0.48)
@@ -155,10 +172,13 @@ func ground_color(x: float, z: float) -> Color:
 		c = c.lerp(Color(0.38, 0.52, 0.3), 0.3)
 	c = sand.lerp(c, smoothstep(1.0, 2.2, h))
 	c = c.lerp(rock, smoothstep(0.45, 0.9, sl))
+	var sandy := 1.0 - smoothstep(1.0, 2.2, h)
 	if absf(z - stream_z[clampi(int(x), 0, SIZE)]) < 3.5 and x > coast_x[clampi(int(z), 0, SIZE)]:
 		c = c.lerp(mud, 0.5)
+		sandy = 0.0
 	if h < 0.2:
 		c = sand.darkened(0.25)
+	c.a = sandy
 	return c
 
 
@@ -200,8 +220,13 @@ func build_stream_mesh() -> ArrayMesh:
 	for i in pts.size() - 1:
 		var a: Vector3 = pts[i]
 		var b: Vector3 = pts[i + 1]
-		var w := 2.4
-		var v := [a + Vector3(0, 0, -w), a + Vector3(0, 0, w), b + Vector3(0, 0, -w), b + Vector3(0, 0, w)]
+		var w := 3.4
+		# offset across the flow, so bends keep their width
+		var pa: Vector3 = (b - (pts[i - 1] if i > 0 else a)).normalized().cross(Vector3.UP) * w
+		var pb: Vector3 = ((pts[i + 2] if i + 2 < pts.size() else b) - a).normalized().cross(Vector3.UP) * w
+		pa.y = 0
+		pb.y = 0
+		var v := [a + pa, a - pa, b + pb, b - pb]
 		for idx in [0, 2, 1, 1, 2, 3]:
 			st.set_uv(Vector2(v[idx].x / 8.0, (v[idx].z - a.z) / 4.8 + 0.5))
 			st.add_vertex(v[idx])

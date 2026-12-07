@@ -4,12 +4,13 @@ extends Node3D
 const E := preload("res://scripts/entities.gd")
 const M := preload("res://scripts/models.gd")
 
-const WORK_TYPES := ["Haul", "Build", "Chop", "Forage", "Hunt", "Farm", "Scout"]
+const WORK_TYPES := ["Haul", "Build", "Chop", "Forage", "Hunt", "Farm", "Cook", "Research", "Scout"]
 const WORK_SKILL := {"Build": "Building", "Chop": "Woodcutting", "Forage": "Foraging",
-	"Hunt": "Hunting", "Farm": "Farming", "Scout": "Scouting"}
+	"Hunt": "Hunting", "Farm": "Farming", "Cook": "Cooking", "Research": "Research", "Scout": "Scouting"}
 const ROLE_COLORS := {
 	"Woodcutting": Color(0.7, 0.2, 0.15), "Building": Color(0.75, 0.55, 0.2), "Farming": Color(0.45, 0.6, 0.2),
 	"Hunting": Color(0.35, 0.3, 0.2), "Foraging": Color(0.55, 0.25, 0.5), "Scouting": Color(0.2, 0.4, 0.65),
+	"Cooking": Color(0.85, 0.82, 0.72), "Research": Color(0.3, 0.3, 0.45),
 }
 const WALK_SPEED := 32.0   # metres per game hour
 
@@ -51,7 +52,7 @@ func setup(w: Node, d: Dictionary) -> void:
 
 
 const JOBS := {"Woodcutter": "Chop", "Builder": "Build", "Farmer": "Farm", "Hunter": "Hunt",
-	"Forager": "Forage", "Scout": "Scout", "Hauler": "Haul"}
+	"Forager": "Forage", "Cook": "Cook", "Researcher": "Research", "Scout": "Scout", "Hauler": "Haul"}
 
 
 func set_main_job(job: String) -> void:
@@ -259,6 +260,8 @@ func mood_reasons() -> Array:
 		r.append(["No bed of their own", -4])
 	elif bed and bed.kind == "cabin":
 		r.append(["Has a cabin bed", 8])
+	elif bed and bed.kind == "house":
+		r.append(["Lives in a timber house", 12])
 	for t in thoughts:
 		r.append([t["text"], t["value"]])
 	return r
@@ -350,6 +353,9 @@ func tick(hours: float) -> void:
 	if sleeping:
 		if not should_sleep() and rest > 0.5:
 			sleeping = false
+			visible = true
+			if bed:
+				position = Vector3(bed.door_point().x, position.y, bed.door_point().z)
 			activity = "Waking up"
 		else:
 			activity = "Sleeping" + (" in the %s" % bed.label.to_lower() if bed else " by the fire")
@@ -441,13 +447,32 @@ func _carry(kind: String, res: String, amount: int, col: Color) -> void:
 	carry_mesh.scale = Vector3(1.4, 0.5, 0.5) if kind == "log" else Vector3.ONE
 
 
+func _go_inside(st: Node, hours: float, stay: float) -> bool:
+	## Walk to a building's door, step inside for a moment, come back out. True when done.
+	if not task.get("inside", false):
+		if move_to(st.door_point(), hours, 0.6):
+			task["inside"] = true
+			task["in_t"] = 0.0
+			visible = false
+		return false
+	task["in_t"] += hours
+	if task["in_t"] >= stay:
+		visible = true
+		task.erase("inside")
+		return true
+	return false
+
+
 func _deposit_at_stockpile(hours: float) -> bool:
-	var sp: Node3D = world.stockpile
-	if move_to(sp.global_position, hours, 2.5):
-		Game.stock[carrying["resource"]] = Game.stock.get(carrying["resource"], 0) + carrying["amount"]
-		Game.stats[carrying["kind"]] = Game.stats.get(carrying["kind"], 0) + carrying["amount"]
-		if carrying.has("furs"):
-			Game.stock.furs += carrying["furs"]
+	## Food goes into the warehouse, firewood into the woodshed, the rest to the stockpile.
+	var store: Node = world.store_for(carrying["resource"], position)
+	var arrived := false
+	if store != null:
+		arrived = _go_inside(store, hours, 0.12)
+	else:
+		arrived = move_to(world.stockpile.global_position, hours, 2.5)
+	if arrived:
+		world.store_carry(carrying)
 		carrying = {}
 		carry_mesh.visible = false
 		return true
@@ -462,25 +487,90 @@ func _run_task(hours: float) -> bool:
 		return false
 	match t:
 		"sleep":
-			var spot: Vector3 = bed.global_position if bed else world.ground_sleep_spot(self)
-			activity = "Heading to bed"
-			if move_to(spot, hours, 1.5 if bed else 1.0):
+			var spot: Vector3 = bed.door_point() if bed else world.ground_sleep_spot(self)
+			activity = "Heading home to bed" if bed else "Heading to bed"
+			if move_to(spot, hours, 0.6 if bed else 1.0):
 				sleeping = true
+				if bed and bed.built:
+					visible = false
 				task = {}
 			return true
 		"eat":
 			activity = "Going to eat"
-			if move_to(world.stockpile.global_position, hours, 2.5):
+			var fs: Node = world.store_for("food", position)
+			if move_to(fs.door_point() if fs else world.stockpile.global_position, hours, 1.0 if fs else 2.5):
 				task["t"] = task.get("t", 0.0) + hours
 				activity = "Eating"
 				if task["t"] >= 0.5:
 					if Game.stock.food > 0:
-						Game.stock.food -= 1
+						var k := Game.take_food(1)
 						Game.stats["eaten"] = Game.stats.get("eaten", 0) + 1
 						food = 1.0
+						if k == "meals":
+							add_thought("Ate a hot meal", 4, 10.0)
+						else:
+							add_thought("Ate raw %s" % Game.FOOD_NAMES.get(k, "food"), -1, 8.0)
 					else:
-						add_thought("Went hungry: stockpile empty", -10, 12.0)
+						add_thought("Went hungry: stores empty", -10, 12.0)
 					task = {}
+				return false
+			return true
+		"graze":
+			activity = "Desperate: eating berries off a bush"
+			if move_to(tgt.global_position, hours, 1.2):
+				working_anim = true
+				task["t"] = task.get("t", 0.0) + hours
+				if task["t"] >= 0.4:
+					if tgt.berries > 0:
+						tgt.berries -= 1
+						tgt.update_look()
+						food = minf(1.0, food + 0.6)
+					add_thought("Starving: ate berries off a bush", -6, 12.0)
+					_done()
+				return false
+			return true
+		"cook":
+			activity = "Going to cook"
+			if move_to(tgt.global_position + Vector3(1.2, 0, 0.6), hours, 0.6):
+				face(tgt.global_position)
+				activity = "Cooking a pot of stew at the fire"
+				working_anim = true
+				if not task.get("took", false):
+					if Game.raw_food() < 4:
+						_done()
+						return false
+					if tgt.fuel <= 0.0:
+						if Game.stock.firewood <= 0:
+							_done()
+							return false
+						Game.stock.firewood -= 1
+						tgt.fuel += 2.0
+					Game.take_food(4, "")
+					task["took"] = true
+				task["t"] = task.get("t", 0.0) + hours * skill_mult("Cook")
+				practice("Cook", hours)
+				if task["t"] >= 1.0:
+					var n := 5 + (2 if Game.tech_done("hearth") else 0) + (1 if level("Cooking") >= 13 else 0)
+					Game.add_food("meals", n)
+					Game.stats["meals"] = Game.stats.get("meals", 0) + n
+					_done()
+				return false
+			return true
+		"research":
+			activity = "Walking to the workbench"
+			if move_to(tgt.global_position + Vector3(0, 0, 1.3), hours, 0.6):
+				face(tgt.global_position)
+				var cur: String = Game.research["current"]
+				if cur == "":
+					_done()
+					return false
+				activity = "Researching %s" % Game.TECHS[cur]["name"].to_lower()
+				working_anim = true
+				Game.add_research(hours * skill_mult("Research"))
+				practice("Research", hours)
+				task["t"] = task.get("t", 0.0) + hours
+				if task["t"] >= 3.0 or Game.research["current"] != cur:
+					_done()
 				return false
 			return true
 		"goto":
@@ -501,6 +591,7 @@ func _run_task(hours: float) -> bool:
 					elif tgt.kind == "grain":
 						col = Color(0.85, 0.72, 0.35)
 					_carry(tgt.kind, tgt.resource, tgt.amount, col)
+					carrying["food"] = tgt.food_kind
 					if tgt.kind == "meat":
 						carrying["furs"] = 1
 					# a strong back takes a second log or crate along
@@ -512,7 +603,7 @@ func _run_task(hours: float) -> bool:
 					world.remove_item(tgt)
 					task.erase("target")
 				return true
-			activity = "Hauling %s to the stockpile" % carrying["kind"]
+			activity = "Hauling %s to %s" % [carrying["kind"], world.store_name(carrying["resource"])]
 			if _deposit_at_stockpile(hours):
 				task = {}
 				return false
@@ -523,7 +614,7 @@ func _run_task(hours: float) -> bool:
 				face(tgt.global_position)
 				activity = "Chopping a tree"
 				working_anim = true
-				tgt.chop_progress += hours * skill_mult("Chop")
+				tgt.chop_progress += hours * skill_mult("Chop") * (1.25 if Game.tech_done("axes") else 1.0)
 				practice("Chop", hours)
 				if tgt.chop_progress >= 2.0:
 					world.fell_tree(tgt)
@@ -544,8 +635,12 @@ func _run_task(hours: float) -> bool:
 			return true
 		"split":
 			activity = "Going to split firewood"
-			if move_to(world.stockpile.global_position + Vector3(3.5, 0, 0), hours, 1.0):
-				activity = "Splitting firewood"
+			var shed: Node = world.nearest_built("woodshed", position)
+			var block: Vector3 = (shed.global_transform * (shed.chop_spot + Vector3(-0.7, 0, 0.3))) if shed else world.stockpile.global_position + Vector3(3.5, 0, 0)
+			if move_to(block, hours, 0.5):
+				if shed:
+					face(shed.global_transform * shed.chop_spot)
+				activity = "Splitting firewood at the chopping block" if shed else "Splitting firewood"
 				working_anim = true
 				if not task.get("took", false):
 					if Game.stock.wood <= 0:
@@ -553,17 +648,19 @@ func _run_task(hours: float) -> bool:
 						return false
 					Game.stock.wood -= 1
 					task["took"] = true
-				task["t"] = task.get("t", 0.0) + hours * skill_mult("Chop")
+				task["t"] = task.get("t", 0.0) + hours * skill_mult("Chop") * (1.25 if Game.tech_done("axes") else 1.0)
 				practice("Chop", hours)
 				if task["t"] >= 0.6:
 					Game.stock.firewood += 3
+					Game.stats["split"] = Game.stats.get("split", 0) + 3
 					task = {}
 				return false
 			return true
 		"fuel":
 			if not task.get("took", false):
 				activity = "Fetching firewood"
-				if move_to(world.stockpile.global_position, hours, 2.5):
+				var ws: Node = world.store_for("firewood", position)
+				if (ws != null and _go_inside(ws, hours, 0.08)) or (ws == null and move_to(world.stockpile.global_position, hours, 2.5)):
 					var n := mini(mini(4, int(ceil((12.0 - tgt.fuel) / 3.0))), Game.stock.firewood)
 					if n <= 0:
 						_done()
@@ -635,13 +732,14 @@ func _run_task(hours: float) -> bool:
 							tgt.berries -= 1
 							tgt.update_look()
 							_carry("berries", "food", 3, Color(0.7, 0.15, 0.25))
+							carrying["food"] = "berries"
 						if tgt.reserved_by == self:
 							tgt.reserved_by = null
 						if carrying.is_empty():
 							task = {}
 					return false
 				return true
-			activity = "Carrying berries to the stockpile"
+			activity = "Carrying berries to %s" % world.store_name("food")
 			if _deposit_at_stockpile(hours):
 				task = {}
 				return false
@@ -652,6 +750,7 @@ func _run_task(hours: float) -> bool:
 					activity = "Butchering the deer"
 					if move_to(tgt.global_position, hours, 1.2):
 						_carry("meat", "food", world.meat_yield(), Color(0.55, 0.25, 0.2))
+						carrying["food"] = "meat"
 						carrying["furs"] = 1
 						world.remove_deer(tgt)
 						task.erase("target")
@@ -686,7 +785,7 @@ func _run_task(hours: float) -> bool:
 						tgt.sown = true
 						tgt.growth = 0.05
 						tgt.update_crops()
-						Game.post("%s sowed the field. It needs about eight days to ripen." % data["name"], "good")
+						Game.post("%s sowed the field with %s. It needs about %d days to ripen." % [data["name"], Game.CROPS[tgt.crop]["name"].to_lower(), int(Game.CROPS[tgt.crop]["days"])], "good")
 						_done()
 				else:
 					activity = "Harvesting"

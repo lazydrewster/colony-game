@@ -9,7 +9,7 @@ uniform float paper_height = 0.6;
 uniform vec3 paper_color : source_color = vec3(0.9, 0.84, 0.68);
 uniform vec3 ink_color : source_color = vec3(0.3, 0.21, 0.12);
 uniform sampler2D brush_noise : repeat_enable, filter_linear;
-uniform sampler2D fert_tex : filter_linear;
+uniform sampler2D fert_tex : source_color, filter_nearest;
 uniform float fert_show = 0.0;
 
 varying float true_h;
@@ -29,7 +29,12 @@ void fragment() {
 	// painterly breakup: two scales of brush noise tint the vertex colour
 	float n1 = texture(brush_noise, wpos * 0.05).r;
 	float n2 = texture(brush_noise, wpos * 0.21 + vec2(0.3, 0.7)).r;
-	vec3 land = COLOR.rgb * (0.82 + 0.28 * n1) + (n2 - 0.5) * 0.06;
+	vec3 land = pow(COLOR.rgb, vec3(2.2)) * (0.82 + 0.28 * n1) + (n2 - 0.5) * 0.06;
+	// sand: fine grain and wind ripples so beaches don't read as bare soil
+	float sandy = COLOR.a;
+	float grain = texture(brush_noise, wpos * 1.9).r;
+	float ripple = sin(wpos.x * 2.2 + wpos.y * 0.6 + n1 * 9.0) * 0.5 + 0.5;
+	land *= mix(1.0, 0.9 + 0.16 * grain - 0.07 * smoothstep(0.6, 0.95, ripple), sandy);
 	// parchment with contour lines from the real height
 	float contour = abs(fract(true_h / 1.5) - 0.5);
 	float line = smoothstep(0.45, 0.49, contour);
@@ -46,7 +51,7 @@ void fragment() {
 	// wet sand along the waterline
 	land *= mix(0.78, 1.0, smoothstep(0.15, 0.9, true_h));
 	vec3 fert = texture(fert_tex, wpos / world_size).rgb;
-	land = mix(land, fert, fert_show * 0.6);
+	land = mix(land, fert * (0.85 + 0.25 * n1), fert_show * 0.85);
 	vec3 col = mix(paper, land, rv);
 	col = mix(col, ink_color, border * 0.55);
 	ALBEDO = col;

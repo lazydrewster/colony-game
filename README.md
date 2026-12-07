@@ -41,6 +41,29 @@ nights, and prepare for the first winter. All art is placeholder (primitive shap
 - **Detail pass, all generated in code:** merged-mesh trees with swaying painterly leaves, grass,
   rocks, foam and shallows along the shore, log-built cabins, a rigged ship, jointed settlers.
 
+### Round 3 additions
+
+- **Research.** Build a workbench; anyone with Research in their priorities works there. Pick the
+  next tech in the Research tab. Tier 1: Storehouses (warehouse), Drying and smoking (drying rack),
+  Kitchen gardens (beans, cabbage), Sharpened axes, Hearth cooking. Tier 2: Timber framing
+  (timber houses). Milling, Smithing and Carts are shown for later.
+- **Crops.** Fields grow wheat, potatoes, beans or cabbage (pick when placing, or in the field's
+  panel before sowing). Each has its own ripening time, yield and soil needs; beans enrich the soil
+  for the next crop; frost kills potatoes left in the ground. All food counts toward one store;
+  hover the food number for a breakdown.
+- **Cooking.** Cooks turn 4 raw food into 5 meals at the fire pit (7 with Hearth cooking). Meals
+  are eaten first and lift mood.
+- **Upgrades in place.** Click a tent or log cabin and press Upgrade: you pay the difference, and
+  the residents keep their beds until it's done.
+- **Firewood is a visible step.** Logs are split at the woodshed's chopping block. Set how much to
+  keep split in the Zones tab.
+- **Marked work only.** Foragers only pick marked bushes (Pick berries zone). Hunters only hunt in
+  painted hunting grounds and stop when a herd is down to the limit you set. Herds slowly regrow.
+- **Life at home.** Settlers go indoors to sleep, and windows glow at night. Food goes into the
+  warehouse and firewood into the woodshed.
+- **Clearer world:** colour-correct lighting, a banded soil map with a legend, grainy sand, wider
+  rivers that run out to sea, an axe over trees marked for felling, and an icon for every building.
+
 ### Controls
 
 | Action | Input |

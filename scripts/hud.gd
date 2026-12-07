@@ -8,6 +8,8 @@ const GREEN := Color(0.2, 0.42, 0.15)
 
 const Settler := preload("res://scripts/settler.gd")
 const Icons := preload("res://scripts/icons.gd")
+const Terrain := preload("res://scripts/terrain.gd")
+const E := preload("res://scripts/entities.gd")
 
 var world: Node
 var top_label: RichTextLabel
@@ -36,6 +38,13 @@ var ship_button: Button
 var soil_button: Button
 var help: PanelContainer
 var refresh := 0.0
+var inspector_actions: HFlowContainer
+var actions_key := ""
+var crop_row: HBoxContainer
+var crop_buttons := {}
+var research_box: VBoxContainer
+var research_key := ""
+var build_items: Array = []
 
 
 func _ready() -> void:
@@ -64,12 +73,14 @@ func _ready() -> void:
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		icon.tooltip_text = k.capitalize()
+		icon.mouse_filter = Control.MOUSE_FILTER_PASS
 		th.add_child(icon)
 		var l := Label.new()
 		l.add_theme_color_override("font_color", INK)
 		l.add_theme_font_size_override("font_size", 18)
 		l.custom_minimum_size = Vector2(44, 0)
 		l.tooltip_text = k.capitalize()
+		l.mouse_filter = Control.MOUSE_FILTER_PASS
 		th.add_child(l)
 		stock_labels[k] = l
 	var spacer := Control.new()
@@ -111,9 +122,13 @@ func _ready() -> void:
 	inspector.offset_top = 58
 	inspector.visible = false
 	root.add_child(inspector)
+	var iv := VBoxContainer.new()
+	inspector.add_child(iv)
 	inspector_text = _rich(true)
 	inspector_text.custom_minimum_size = Vector2(380, 0)
-	inspector.add_child(inspector_text)
+	iv.add_child(inspector_text)
+	inspector_actions = HFlowContainer.new()
+	iv.add_child(inspector_actions)
 
 	# message feed, bottom left
 	feed = VBoxContainer.new()
@@ -182,6 +197,12 @@ func _process(delta: float) -> void:
 	top_label.text = "[b]%s[/b] · %s%s · %d°C" % [Game.date_string(), Game.clock_string(), night, roundi(temp)]
 	for k in stock_labels:
 		stock_labels[k].text = str(Game.stock.get(k, 0))
+	stock_labels["food"].tooltip_text = "Food: %s\nCooked meals go further and cheer people up." % Game.food_breakdown()
+	stock_labels["wood"].tooltip_text = "Logs: for building. Split at a woodshed's chopping block to make firewood."
+	stock_labels["firewood"].tooltip_text = "Firewood: split logs that burn in fires and for cooking. Keeping %d split (Zones tab)." % Game.firewood_target
+	_refresh_build()
+	if dock_pages["Research"].visible:
+		_rebuild_research()
 	if ship_button:
 		ship_button.visible = world.ship != null and world.ship_wreck == null
 	if dock_pages.has("People") and dock_pages["People"].visible:
@@ -243,6 +264,8 @@ func show_inspector(o: Node) -> void:
 		inspector_text.text = "[font_size=19][b]%s[/b][/font_size]\n%s" % [lines[0], lines[1] if lines.size() > 1 else ""]
 	else:
 		inspector.visible = false
+		return
+	_refresh_actions(o)
 
 
 func _bar(v: float) -> String:
@@ -500,7 +523,7 @@ func _build_dock(root: Control) -> void:
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 6)
 	dock.add_child(tabs)
-	for name in ["Build", "Zones", "People"]:
+	for name in ["Build", "Zones", "People", "Research"]:
 		var b := Button.new()
 		b.text = name
 		b.toggle_mode = true
@@ -525,28 +548,44 @@ func _build_dock(root: Control) -> void:
 	var grid := GridContainer.new()
 	grid.columns = 2
 	bp.add_child(grid)
-	var items := [["tent", "Tent", "Sleeps 2. A little warmer than the open."],
-		["fire", "Fire pit", "Warms anyone within about 7 m. Burns firewood at night."],
-		["cabin", "Log cabin", "Sleeps 4 and keeps them properly warm."],
-		["field", "Field", "8 by 8 m. Yield depends on the soil (shown while placing) and the farmer's skill."],
-		["warehouse", "Warehouse", "Keeps up to 120 food from spoiling."],
-		["woodshed", "Woodshed", "Keeps up to 60 firewood dry in storms."],
-		["rack", "Drying rack", "Each deer gives 2 more food."],
-		["well", "Well", "Clean water nearby: a small mood boost for everyone."]]
+	var items := [["tent", "Tent"], ["fire", "Fire pit"], ["cabin", "Log cabin"], ["field", "Field"],
+		["woodshed", "Woodshed"], ["well", "Well"], ["workbench", "Workbench"], ["warehouse", "Warehouse"],
+		["rack", "Drying rack"]]
 	for it in items:
 		var key: String = it[0]
 		var c: Dictionary = world.COSTS[key]
 		var b := Button.new()
-		b.icon = Icons.get_icon("wood" if c["wood"] > 0 else "hours", 32)
+		b.icon = Icons.get_icon(key, 48)
 		b.expand_icon = false
-		b.add_theme_constant_override("icon_max_width", 22)
+		b.add_theme_constant_override("icon_max_width", 30)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.text = "%s   %s" % [it[1], ("%d wood · %sh" % [c["wood"], str(c["hours"]).trim_suffix(".0")]) if c["wood"] > 0 else ("%sh" % str(c["hours"]).trim_suffix(".0"))]
-		b.tooltip_text = "%s\nCost: %s" % [it[2], world.cost_text(key)]
-		b.custom_minimum_size = Vector2(230, 34)
-		b.pressed.connect(func(): world.set_tool(key))
+		b.custom_minimum_size = Vector2(240, 40)
+		b.pressed.connect(func(): _on_build(key))
 		grid.add_child(b)
 		tool_buttons[key] = b
+		build_items.append([key, it[1]])
+	# crop choice for fields
+	crop_row = HBoxContainer.new()
+	crop_row.visible = false
+	bp.add_child(crop_row)
+	var cl := Label.new()
+	cl.text = "Crop:"
+	cl.add_theme_color_override("font_color", INK)
+	crop_row.add_child(cl)
+	for c in Game.CROPS:
+		var cb := Button.new()
+		cb.text = Game.CROPS[c]["name"]
+		cb.icon = Icons.get_icon(c, 32)
+		cb.add_theme_constant_override("icon_max_width", 22)
+		cb.toggle_mode = true
+		cb.pressed.connect(func(): _pick_crop(c))
+		crop_row.add_child(cb)
+		crop_buttons[c] = cb
+	var up := Label.new()
+	up.text = "Upgrades: click a tent or cabin and use the button in its panel."
+	up.add_theme_color_override("font_color", INK.lightened(0.25))
+	bp.add_child(up)
 	ship_button = Button.new()
 	ship_button.text = "Break up the ship for timber (about 45 logs)"
 	ship_button.icon = Icons.get_icon("wood", 32)
@@ -557,14 +596,45 @@ func _build_dock(root: Control) -> void:
 	# Zones
 	var zp: VBoxContainer = dock_pages["Zones"]
 	zp.add_child(_heading("Paint zones (drag on the map; right-click to stop)"))
-	for z in [["chop", "Chop trees"], ["harvest", "Harvest berries"], ["replant", "Replant trees"], ["unchop", "Unmark trees"], ["clear", "Clear marks"]]:
+	var zg := GridContainer.new()
+	zg.columns = 2
+	zp.add_child(zg)
+	for z in [["chop", "Chop trees", "axe"], ["harvest", "Pick berries", "berries"], ["hunt", "Hunting ground", "hunt"], ["replant", "Replant trees", "soil"], ["unchop", "Unmark trees", "axe"], ["clear", "Clear marks", ""]]:
 		var key: String = z[0]
 		var b := Button.new()
 		b.text = z[1]
+		if z[2] != "":
+			b.icon = Icons.get_icon(z[2], 32)
+			b.add_theme_constant_override("icon_max_width", 22)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.custom_minimum_size = Vector2(220, 32)
+		b.custom_minimum_size = Vector2(200, 34)
 		b.pressed.connect(func(): world.set_tool(key))
-		zp.add_child(b)
+		zg.add_child(b)
+	var fw := HBoxContainer.new()
+	zp.add_child(fw)
+	var fwl := Label.new()
+	fwl.text = "Keep this much firewood split:"
+	fwl.add_theme_color_override("font_color", INK)
+	fw.add_child(fwl)
+	var fws := SpinBox.new()
+	fws.min_value = 0
+	fws.max_value = 300
+	fws.step = 10
+	fws.value = Game.firewood_target
+	fws.value_changed.connect(func(v): Game.firewood_target = int(v))
+	fw.add_child(fws)
+	var hl := HBoxContainer.new()
+	zp.add_child(hl)
+	var hll := Label.new()
+	hll.text = "Stop hunting a herd when this few are left:"
+	hll.add_theme_color_override("font_color", INK)
+	hl.add_child(hll)
+	var hls := SpinBox.new()
+	hls.min_value = 0
+	hls.max_value = 12
+	hls.value = Game.hunt_limit
+	hls.value_changed.connect(func(v): Game.hunt_limit = int(v))
+	hl.add_child(hls)
 	soil_button = Button.new()
 	soil_button.text = "Show soil fertility"
 	soil_button.toggle_mode = true
@@ -574,7 +644,10 @@ func _build_dock(root: Control) -> void:
 	zp.add_child(soil_button)
 	var legend := _rich(true)
 	legend.custom_minimum_size = Vector2(300, 0)
-	legend.text = "[color=#2f7020]■[/color] rich  [color=#c0a030]■[/color] good  [color=#b05030]■[/color] poor. Rich bottom land by the stream floods in spring and can get blight; hilltops and dry ground are thin."
+	var parts := []
+	for b in Terrain.FERT_BANDS:
+		parts.append("[color=#%s]■[/color] %s" % [b[1].to_html(false), b[2]])
+	legend.text = "  ".join(parts) + "\nRich bottom land by the stream floods in spring and can get blight. Hilltops, slopes, sand and dry ground are thin. A well waters the ground around it."
 	zp.add_child(legend)
 
 	# People
@@ -586,6 +659,135 @@ func _build_dock(root: Control) -> void:
 	pb.text = "Fine-tune priorities (P)"
 	pb.pressed.connect(toggle_priorities)
 	pp.add_child(pb)
+
+	# Research
+	var rp: VBoxContainer = dock_pages["Research"]
+	rp.add_child(_heading("Research: settlers work on it at a workbench. Click a tech to research it next."))
+	research_box = VBoxContainer.new()
+	rp.add_child(research_box)
+
+
+func _on_build(key: String) -> void:
+	if not world.unlocked(key):
+		Game.post("%s: %s." % [key.capitalize(), world.needs_text(key)], "warn")
+		return
+	world.set_tool(key)
+	crop_row.visible = key == "field"
+	_pick_crop(world.field_crop)
+
+
+func _pick_crop(c: String) -> void:
+	if not Game.tech_done(Game.CROPS[c]["tech"]):
+		Game.post("%s: needs research: %s." % [Game.CROPS[c]["name"], Game.TECHS[Game.CROPS[c]["tech"]]["name"]], "warn")
+		c = world.field_crop
+	world.field_crop = c
+	for k in crop_buttons:
+		crop_buttons[k].set_pressed_no_signal(k == c)
+
+
+func _refresh_build() -> void:
+	for it in build_items:
+		var key: String = it[0]
+		var b: Button = tool_buttons[key]
+		var ok: bool = world.unlocked(key)
+		b.modulate = Color(1, 1, 1, 1) if ok else Color(1, 1, 1, 0.45)
+		b.tooltip_text = "%s\nCost: %s%s" % [E.StructureObj.PURPOSE.get(key, ""), world.cost_text(key), "" if ok else "\n" + world.needs_text(key)]
+	for c in crop_buttons:
+		var ok := Game.tech_done(Game.CROPS[c]["tech"])
+		crop_buttons[c].modulate = Color(1, 1, 1, 1) if ok else Color(1, 1, 1, 0.45)
+		crop_buttons[c].tooltip_text = "%s\n%d days to ripen%s" % [Game.CROPS[c]["note"], int(Game.CROPS[c]["days"]), "" if ok else "\nNeeds research: %s" % Game.TECHS[Game.CROPS[c]["tech"]]["name"]]
+	if crop_row.visible and world.tool != "field":
+		crop_row.visible = false
+
+
+func _rebuild_research() -> void:
+	var key := "%s|%s|%d" % [Game.research["current"], ",".join(Game.research["done"]), int(Game.research["progress"].get(Game.research["current"], 0.0) * 4)]
+	if key == research_key:
+		return
+	research_key = key
+	for c in research_box.get_children():
+		c.free()
+	if world.has_built("workbench") == 0:
+		var w := _rich(true)
+		w.custom_minimum_size = Vector2(520, 0)
+		w.text = "[color=#8a3020]Build a workbench first.[/color] Anyone with Research in their priorities works there when they're free."
+		research_box.add_child(w)
+	for tier in [1, 2, 3]:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		var tl := Label.new()
+		tl.text = "Tier %d" % tier
+		tl.custom_minimum_size = Vector2(50, 0)
+		tl.add_theme_color_override("font_color", INK)
+		row.add_child(tl)
+		var flow := HFlowContainer.new()
+		flow.custom_minimum_size = Vector2(560, 0)
+		row.add_child(flow)
+		var any := false
+		for id in Game.TECHS:
+			var t: Dictionary = Game.TECHS[id]
+			if t["tier"] != tier:
+				continue
+			any = true
+			var b := Button.new()
+			b.icon = Icons.get_icon("research", 32)
+			b.add_theme_constant_override("icon_max_width", 20)
+			b.custom_minimum_size = Vector2(180, 36)
+			var state := ""
+			if Game.tech_done(id):
+				state = "done"
+				b.text = "✔ " + t["name"]
+				b.modulate = Color(0.75, 1.0, 0.7)
+			elif t.get("later", false):
+				state = "later"
+				b.text = t["name"]
+				b.modulate = Color(1, 1, 1, 0.4)
+			elif not Game.tech_available(id):
+				state = "locked"
+				b.text = t["name"]
+				b.modulate = Color(1, 1, 1, 0.55)
+			else:
+				var pct := int(Game.research["progress"].get(id, 0.0) / t["cost"] * 100)
+				b.text = "%s  %d%%" % [t["name"], pct]
+				if Game.research["current"] == id:
+					b.text = "▶ " + b.text
+					b.modulate = Color(1.0, 0.92, 0.6)
+			var needs := []
+			for n in t["needs"]:
+				needs.append(Game.TECHS[n]["name"])
+			b.tooltip_text = "%s\nUnlocks: %s%s%s" % [t["name"], t["unlocks"],
+				"\nResearch time: %d hours at the bench" % int(t["cost"]) if not t.get("later", false) else "\nComes in a later version",
+				"\nNeeds: %s" % ", ".join(needs) if needs.size() > 0 else ""]
+			b.disabled = state != ""
+			b.pressed.connect(func(): Game.research["current"] = id; research_key = ""; _rebuild_research())
+			flow.add_child(b)
+		if any:
+			research_box.add_child(row)
+
+
+func _refresh_actions(o: Node) -> void:
+	var acts: Array = world.actions_for(o)
+	var key := str(o.get_instance_id()) + "|"
+	for a in acts:
+		key += "%s%s;" % [a[0], a[2]]
+	if key == actions_key:
+		return
+	actions_key = key
+	for c in inspector_actions.get_children():
+		c.free()
+	for a in acts:
+		var b := Button.new()
+		b.text = a[0]
+		b.disabled = not a[2]
+		b.tooltip_text = a[3]
+		var cb: Callable = a[1]
+		b.pressed.connect(func(): cb.call(); actions_key = "")
+		inspector_actions.add_child(b)
+		if a[0].begins_with("Upgrade") and not a[2]:
+			var why := Label.new()
+			why.text = a[3]
+			why.add_theme_color_override("font_color", Color(0.55, 0.2, 0.1))
+			inspector_actions.add_child(why)
 
 
 func _heading(t: String) -> Label:
@@ -605,6 +807,9 @@ func _open_tab(name: String) -> void:
 		dock_tabs[name].set_pressed_no_signal(true)
 		if name == "People":
 			_rebuild_people()
+		if name == "Research":
+			research_key = ""
+			_rebuild_research()
 	dock_panel.visible = not was
 
 

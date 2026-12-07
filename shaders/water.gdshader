@@ -21,7 +21,7 @@ void vertex() {
 void fragment() {
 	vec2 uv = wp.xz * 0.04 + vec2(TIME * 0.01 + flow * TIME * 0.12, TIME * 0.007);
 	float n = texture(brush_noise, uv).r;
-	float n2 = texture(brush_noise, wp.xz * 0.11 - vec2(TIME * 0.02 + flow * TIME * 0.2, 0.0)).r;
+	float n2 = texture(brush_noise, wp.xz * 0.11 + vec2(TIME * 0.02 + flow * TIME * 0.2, 0.0)).r;
 	float depth = 6.0;
 	if (use_shore > 0.5) {
 		vec2 huv = wp.xz / world_size;

@@ -13,7 +13,7 @@ const SPEEDS := [0.0, 1.0, 2.0, 3.0, 6.0, 12.0]  # index 0 is paused
 const FIRST_FROST_DAY := 14
 const START_HOUR := 7.0
 
-const SKILLS := ["Woodcutting", "Building", "Farming", "Hunting", "Foraging", "Scouting"]
+const SKILLS := ["Woodcutting", "Building", "Farming", "Hunting", "Foraging", "Cooking", "Research", "Scouting"]
 const TRAITS := {
 	"Hardy": "Shrugs off the cold.",
 	"Quick": "Walks faster than most.",
@@ -63,6 +63,122 @@ var game_over := false
 var stock := {"food": 0, "wood": 0, "firewood": 0, "furs": 0}
 var log_lines: Array = []
 var stats := {}                  # totals by source, for tuning
+var food_kinds := {}
+var firewood_target := 60        # keep this much firewood split
+var hunt_limit := 3              # stop hunting when no more than this many deer remain nearby
+
+# ---------------------------------------------------------------- crops and research
+
+const CROPS := {
+	"wheat": {"name": "Wheat", "days": 8.0, "yield": 1.0, "soil": 1.0, "tech": "",
+		"note": "Steady yield; does best on good soil. Keeps well."},
+	"potatoes": {"name": "Potatoes", "days": 7.0, "yield": 1.25, "soil": 0.4, "tech": "",
+		"note": "Big yield and forgiving of poor soil, but a hard frost kills them in the ground."},
+	"beans": {"name": "Beans", "days": 6.0, "yield": 0.8, "soil": 0.7, "tech": "garden",
+		"note": "Smaller yield, but they feed the soil: the field grows better next time."},
+	"cabbage": {"name": "Cabbage", "days": 5.0, "yield": 0.75, "soil": 1.2, "tech": "garden",
+		"note": "Quickest to ripen. Hungry for rich soil."},
+}
+
+const TECHS := {
+	"storehouse": {"name": "Storehouses", "cost": 20.0, "needs": [], "tier": 1,
+		"unlocks": "Warehouse: keeps food safe from spoilage and damp."},
+	"drying": {"name": "Drying and smoking", "cost": 16.0, "needs": [], "tier": 1,
+		"unlocks": "Drying rack: each deer gives 2 more food."},
+	"garden": {"name": "Kitchen gardens", "cost": 20.0, "needs": [], "tier": 1,
+		"unlocks": "Beans and cabbage for fields."},
+	"axes": {"name": "Sharpened axes", "cost": 18.0, "needs": [], "tier": 1,
+		"unlocks": "Felling and splitting go 25% faster."},
+	"hearth": {"name": "Hearth cooking", "cost": 16.0, "needs": [], "tier": 1,
+		"unlocks": "Each pot cooked at the fire makes 2 more meals."},
+	"timber": {"name": "Timber framing", "cost": 36.0, "needs": ["storehouse"], "tier": 2,
+		"unlocks": "Upgrade log cabins to timber houses: sleeps 6, warmest."},
+	"mill": {"name": "Milling", "cost": 0.0, "needs": ["garden", "timber"], "tier": 2, "later": true,
+		"unlocks": "Watermill: grain into flour, bread and pies."},
+	"smithing": {"name": "Smithing", "cost": 0.0, "needs": ["axes"], "tier": 2, "later": true,
+		"unlocks": "Smithy: tools, nails, and iron fittings."},
+	"carts": {"name": "Carts", "cost": 0.0, "needs": ["timber"], "tier": 3, "later": true,
+		"unlocks": "Handcarts and ox carts: haul far more at once."},
+}
+
+var research := {"done": [], "current": "", "progress": {}}
+
+
+func tech_done(id: String) -> bool:
+	return id == "" or id in research["done"]
+
+
+func tech_available(id: String) -> bool:
+	var t: Dictionary = TECHS[id]
+	if t.get("later", false) or tech_done(id):
+		return false
+	for n in t["needs"]:
+		if not tech_done(n):
+			return false
+	return true
+
+
+func add_research(hours: float) -> void:
+	var cur: String = research["current"]
+	if cur == "" or not tech_available(cur):
+		return
+	research["progress"][cur] = research["progress"].get(cur, 0.0) + hours
+	if research["progress"][cur] >= TECHS[cur]["cost"]:
+		research["done"].append(cur)
+		research["current"] = ""
+		post("Research finished: %s. %s" % [TECHS[cur]["name"], TECHS[cur]["unlocks"]], "good")
+		for id in TECHS:
+			if tech_available(id):
+				research["current"] = id
+				break
+
+
+func add_food(kind: String, n: int) -> void:
+	stock.food += n
+	food_kinds[kind] = food_kinds.get(kind, 0) + n
+
+
+func take_food(n: int, prefer: String = "meals") -> String:
+	## Take n food from store; meals first when there are any, else the most plentiful kind.
+	## Returns the kind taken from (for thoughts).
+	n = mini(n, stock.food)
+	var took := ""
+	while n > 0:
+		var k := prefer if food_kinds.get(prefer, 0) > 0 else ""
+		if k == "":
+			var most := 0
+			for kk in food_kinds:
+				if food_kinds[kk] > most and kk != "meals":
+					most = food_kinds[kk]
+					k = kk
+			if k == "" and food_kinds.get("meals", 0) > 0:
+				k = "meals"
+		if k == "":
+			stock.food -= n
+			break
+		var m: int = mini(n, food_kinds[k])
+		food_kinds[k] -= m
+		stock.food -= m
+		n -= m
+		if took == "":
+			took = k
+	return took
+
+
+func raw_food() -> int:
+	return stock.food - food_kinds.get("meals", 0)
+
+
+const FOOD_NAMES := {"stores": "ship's stores", "berries": "berries", "meat": "meat", "wheat": "wheat",
+	"potatoes": "potatoes", "beans": "beans", "cabbage": "cabbage", "meals": "cooked meals"}
+
+
+func food_breakdown() -> String:
+	var parts := []
+	for k in food_kinds:
+		if food_kinds[k] > 0:
+			parts.append("%s %d" % [FOOD_NAMES.get(k, k), food_kinds[k]])
+	return ", ".join(parts) if parts.size() > 0 else "none"
 var night_report: Array = []       # filled overnight, shown in morning digest
 
 var rng := RandomNumberGenerator.new()
@@ -80,6 +196,8 @@ func new_world(seed_value: int = -1) -> void:
 	speed_level = 1
 	game_over = false
 	stock = {"food": 0, "wood": 0, "firewood": 0, "furs": 0}
+	food_kinds = {}
+	research = {"done": [], "current": "storehouse", "progress": {}}
 	log_lines.clear()
 	stats.clear()
 	night_report.clear()

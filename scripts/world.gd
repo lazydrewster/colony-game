@@ -6,6 +6,7 @@ const E := preload("res://scripts/entities.gd")
 const M := preload("res://scripts/models.gd")
 const Settler := preload("res://scripts/settler.gd")
 const CameraRig := preload("res://scripts/camera_rig.gd")
+const Icons := preload("res://scripts/icons.gd")
 const Hud := preload("res://scripts/hud.gd")
 
 var terrain: Terrain
@@ -46,8 +47,14 @@ var visibility_timer := 0.0
 var objectives := {}
 var ghost_info := {}
 var shots_dir := ""
+var deer_cap := 0
+var field_crop := "wheat"
+var hunt_zones: Array = []          # centres of painted hunting grounds
+var hunt_marks: Array = []
+const HUNT_R := 14.0
 const SHOTS := [[1, 9, "landfall", 70.0], [1, 11, "building", 26.0], [1, 15, "camp_close", 14.0], [1, 23, "first_night", 30.0],
-	[3, 12, "day3", 55.0], [6, 10, "day6_wide", 120.0], [9, 14, "day9", 40.0], [12, 19, "dusk", 35.0]]
+	[2, 10, "build_menu", 40.0], [5, 11, "soil", 70.0], [5, 14, "research", 40.0],
+	[6, 10, "day6_wide", 120.0], [8, 13, "props", 16.0], [9, 14, "day9", 40.0], [12, 21, "dusk", 35.0]]
 
 
 func _ready() -> void:
@@ -115,7 +122,8 @@ func _build_environment() -> void:
 	env.fog_aerial_perspective = 0.15
 	env.glow_enabled = true
 	env.glow_intensity = 0.4
-	env.glow_hdr_threshold = 1.2
+	env.glow_hdr_threshold = 1.6
+	env.tonemap_exposure = 0.92
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.12
 	env.adjustment_contrast = 1.08
@@ -375,8 +383,9 @@ func _scatter() -> void:
 		var c := _rand_land(35.0, 0.6)
 		if c == Vector3.INF:
 			continue
-		for k in rng.randi_range(2, 4):
+		for k in rng.randi_range(4, 7):
 			_spawn_deer(c + Vector3(rng.randf_range(-5, 5), 0, rng.randf_range(-5, 5)))
+	deer_cap = deer.size()
 
 
 func _spawn_deer(p: Vector3) -> void:
@@ -395,8 +404,10 @@ func _place_start() -> void:
 	var L := terrain.landing
 	stockpile = E.StructureObj.new()
 	stockpile.setup("stockpile")
-	stockpile.position = _ground(L + Vector3(9, 0, 0))
+	var spot := _flat_spot(L + Vector3(9, 0, 0), stockpile.footprint, 6.0)
+	stockpile.position = Vector3(spot.x, spot.y, spot.z)
 	add_child(stockpile)
+	stockpile.show_foundation(spot.w)
 	structures.append(stockpile)
 	# crates on the beach, rowed ashore from the ship
 	for i in 6:
@@ -433,8 +444,52 @@ func drop_item(carry: Dictionary, p: Vector3) -> void:
 	if carry["kind"] in ["log", "crate", "meat", "grain", "bundle"]:
 		var it := spawn_item(carry["kind"], p)
 		it.amount = carry["amount"]
+		if carry["kind"] == "grain" and carry.get("food", "") != "":
+			it.set_crop(carry["food"])
+	else:
+		store_carry(carry)
+
+
+func store_carry(carry: Dictionary) -> void:
+	if carry["resource"] == "food":
+		var fk: String = carry.get("food", "")
+		Game.add_food(fk if fk != "" else "stores", carry["amount"])
 	else:
 		Game.stock[carry["resource"]] = Game.stock.get(carry["resource"], 0) + carry["amount"]
+	Game.stats[carry["kind"]] = Game.stats.get(carry["kind"], 0) + carry["amount"]
+	if carry.has("furs"):
+		Game.stock.furs += carry["furs"]
+
+
+func nearest_built(kind: String, p: Vector3) -> Node:
+	var best: Node = null
+	var bd := INF
+	for st in structures:
+		if st.kind == kind and st.built:
+			var d: float = st.position.distance_squared_to(p)
+			if d < bd:
+				bd = d
+				best = st
+	return best
+
+
+func store_for(resource: String, p: Vector3) -> Node:
+	## The building a resource is kept in, if there is one (otherwise the open stockpile).
+	match resource:
+		"food":
+			return nearest_built("warehouse", p)
+		"firewood":
+			return nearest_built("woodshed", p)
+	return null
+
+
+func store_name(resource: String) -> String:
+	var st := store_for(resource, stockpile.position)
+	return "the %s" % st.label.to_lower() if st else "the stockpile"
+
+
+func nearest_berries(p: Vector3) -> Node:
+	return _nearest(bushes, p, func(o): return o.berries > 0 and o.position.distance_to(p) < 60.0)
 
 
 func remove_item(it: Node) -> void:
@@ -476,11 +531,17 @@ func _process(delta: float) -> void:
 	for d in deer:
 		if d.visible and d.alive:
 			d.animate(delta * maxf(1.0, Game.SPEEDS[Game.speed_level]) if Game.speed_level > 0 else 0.0, d.get_meta("moving", false))
-	visibility_timer += delta
+	visibility_timer += maxf(delta, real)
 	if visibility_timer > 0.5:
 		visibility_timer = 0.0
 		_update_visibility()
 		stockpile.update_piles(Game.stock)
+		var dark := Game.daylight() < 0.45
+		for st in structures:
+			if st.beds > 0 and st.built:
+				st.set_lit(dark and st.owners.any(func(o): return o.sleeping or Game.time_of_day > 18.0))
+			elif st.kind == "rack" and st.built and st.smoke:
+				st.smoke.emitting = true
 
 
 func _sim(hours: float) -> void:
@@ -490,11 +551,12 @@ func _sim(hours: float) -> void:
 		if st.kind == "fire" and st.built and st.fuel > 0.0:
 			st.fuel = maxf(0.0, st.fuel - hours * (1.0 if Game.is_night() else 0.15))
 		if st.kind == "field" and st.sown and not st.ripe:
-			st.growth += hours / (8.0 * 24.0) * (0.6 + 0.4 * st.fertility)
+			var cr: Dictionary = Game.CROPS[st.crop]
+			st.growth += hours / (float(cr["days"]) * 24.0) * (0.6 + 0.4 * crop_soil(st))
 			if st.growth >= 1.0:
 				st.growth = 1.0
 				st.ripe = true
-				Game.post("The field is ripe. A farmer will harvest it.", "good")
+				Game.post("The %s is ripe. Whoever farms will harvest it." % Game.CROPS[st.crop]["name"].to_lower(), "good")
 			if int(st.growth * 40) != st.get_meta("crop_step", -1):
 				st.set_meta("crop_step", int(st.growth * 40))
 				st.update_crops()
@@ -602,7 +664,7 @@ func _spoilage() -> void:
 		return
 	var lost := int(floor(exposed * (0.05 if Game.season_index() == 1 else 0.03)))
 	if lost > 0:
-		Game.stock.food -= lost
+		Game.take_food(lost, "")
 		Game.night_report.append("%d food spoiled in the open stockpile. A warehouse keeps up to 120 food safe." % lost)
 
 
@@ -613,6 +675,7 @@ func _morning_digest() -> void:
 			s.add_thought("Fresh water from the well", 3, 24.0)
 	_field_hazards()
 	_spoilage()
+	_deer_regrow()
 	var lines: Array = Game.night_report.duplicate()
 	Game.night_report.clear()
 	var fires := structures.filter(func(s): return s.kind == "fire" and s.built)
@@ -665,7 +728,37 @@ func _small_scare() -> void:
 	s.add_thought("Injured", -6, 48.0)
 
 
+func _deer_regrow() -> void:
+	## Herds slowly recover when they're left alone: a fawn now and then.
+	var alive := deer.filter(func(d): return d.alive)
+	if alive.size() == 0 or alive.size() >= deer_cap:
+		return
+	if rng.randf() < 0.35:
+		var mother: Node = alive[rng.randi() % alive.size()]
+		_spawn_deer(mother.home + Vector3(rng.randf_range(-6, 6), 0, rng.randf_range(-6, 6)))
+
+
+func huntable(d: Node) -> bool:
+	## A deer may be hunted if it's inside a hunting ground and the herd round it stays above the limit.
+	var zone := Vector3.INF
+	for z in hunt_zones:
+		if Vector2(d.position.x - z.x, d.position.z - z.z).length() < HUNT_R:
+			zone = z
+			break
+	if zone == Vector3.INF:
+		return false
+	var near := deer.filter(func(o): return o.alive and Vector2(o.position.x - zone.x, o.position.z - zone.z).length() < 45.0).size()
+	return near > Game.hunt_limit
+
+
 func _first_frost() -> void:
+	# potatoes still in the ground are hit hard by the first frost
+	for f in structures:
+		if f.kind == "field" and f.sown and f.crop == "potatoes":
+			f.growth *= 0.4
+			f.ripe = false
+			f.update_crops()
+			Game.post("The frost blackened the potato plants still in the ground.", "warn")
 	var fg := Game.food_goal()
 	var wg := Game.firewood_goal()
 	var ok_food: bool = Game.stock.food >= fg
@@ -779,6 +872,9 @@ func ground_sleep_spot(s: Node) -> Vector3:
 
 func structure_finished(st: Node) -> void:
 	st.finish()
+	if st.upgrade_of != null and is_instance_valid(st.upgrade_of):
+		_finish_upgrade(st)
+		return
 	match st.kind:
 		"tent":
 			_assign_beds(st)
@@ -794,6 +890,105 @@ func structure_finished(st: Node) -> void:
 			Game.post("The first log cabin is finished!", "good")
 			objectives["cabin"] = true
 			_cabin_dispute(st)
+		"workbench":
+			Game.post("The workbench is ready. Pick what to research in the Research tab.", "good")
+		"house":
+			_assign_beds(st)
+		"well":
+			terrain.wells.append(Vector2(st.position.x, st.position.z))
+			refresh_fertility()
+			Game.post("The well is dug. Clean water lifts spirits, and the ground right around it grows a little better.", "good")
+
+
+func can_upgrade(old: Node) -> String:
+	## Empty string if the upgrade can start, otherwise why not.
+	if not UPGRADES.has(old.kind) or not old.built:
+		return "nothing to upgrade to"
+	var nk: String = UPGRADES[old.kind]
+	if not unlocked(nk):
+		return needs_text(nk)
+	for st in structures:
+		if st.upgrade_of == old:
+			return "already being upgraded"
+	var probe := E.StructureObj.new()
+	probe.setup(nk)
+	probe.rotation.y = old.rotation.y
+	var info := _placement(probe, old.position, old)
+	probe.free()
+	if not info["ok"]:
+		return "no room: %s" % info["reason"]
+	return ""
+
+
+func start_upgrade(old: Node) -> void:
+	var why := can_upgrade(old)
+	if why != "":
+		Game.post("Can't upgrade the %s: %s." % [old.label.to_lower(), why], "warn")
+		return
+	var nk: String = UPGRADES[old.kind]
+	var st := E.StructureObj.new()
+	st.setup(nk)
+	st.rotation.y = old.rotation.y
+	st.placed = true
+	st.upgrade_of = old
+	var info := _placement(st, old.position, old)
+	st.position = Vector3(old.position.x, info["y"], old.position.z)
+	add_child(st)
+	structures.append(st)
+	st.show_foundation(info["drop"])
+	# you only pay the difference, and the old frame saves some work
+	st.wood_needed = maxi(0, int(COSTS[nk]["wood"]) - int(COSTS.get(old.kind, {"wood": 0})["wood"]))
+	st.work_needed *= 0.75
+	st.set_build_fraction(0.0)
+	old.visible = false    # the old one is taken down around them; they keep sleeping there
+	Game.post("Upgrading the %s to a %s: %d wood. Its people keep their beds while the work goes on." % [old.label.to_lower(), st.label.to_lower(), st.wood_needed], "good")
+
+
+func _finish_upgrade(st: Node) -> void:
+	var old: Node = st.upgrade_of
+	st.upgrade_of = null
+	for s in old.owners:
+		s.bed = st
+		st.owners.append(s)
+	old.owners.clear()
+	structures.erase(old)
+	if selected == old:
+		select(st)
+	old.queue_free()
+	_assign_beds(st)
+	Game.post("The %s is finished. %s" % [st.label.to_lower(), "Room for %d now." % st.beds], "good")
+	if st.kind == "cabin":
+		objectives["cabin"] = true
+
+
+func actions_for(o: Node) -> Array:
+	## Buttons shown in the inspector: [label, callable, enabled, tooltip].
+	var out := []
+	if o == null or not is_instance_valid(o) or not (o is E.StructureObj):
+		return out
+	if UPGRADES.has(o.kind) and o.built:
+		var nk: String = UPGRADES[o.kind]
+		var why := can_upgrade(o)
+		var diff := maxi(0, int(COSTS[nk]["wood"]) - int(COSTS.get(o.kind, {"wood": 0})["wood"]))
+		out.append(["Upgrade to %s (%d wood)" % [{"cabin": "log cabin", "house": "timber house"}[nk], diff], func(): start_upgrade(o), why == "", why if why != "" else "Built around the old one; its people keep their beds."])
+	if o.kind == "field" and not o.sown:
+		for c in Game.CROPS:
+			var cr: Dictionary = Game.CROPS[c]
+			var ok := Game.tech_done(cr["tech"])
+			out.append([cr["name"], set_field_crop.bind(o, c), ok and o.crop != c, cr["note"] if ok else "Needs research: %s" % Game.TECHS[cr["tech"]]["name"]])
+	return out
+
+
+func set_field_crop(f: Node, c: String) -> void:
+	f.crop = c
+	f.update_crops()
+
+
+func refresh_fertility() -> void:
+	terrain_mat.set_shader_parameter("fert_tex", ImageTexture.create_from_image(terrain.fertility_image()))
+	for f in structures:
+		if f.kind == "field":
+			f.fertility = field_fertility(f)
 
 
 func _assign_beds(st: Node) -> void:
@@ -892,17 +1087,29 @@ func remove_deer(d: Node) -> void:
 	d.queue_free()
 
 
+func crop_soil(f: Node) -> float:
+	## How much the soil helps this crop: potatoes shrug off poor ground, cabbage needs rich.
+	var cr: Dictionary = Game.CROPS[f.crop]
+	return maxf(0.2, 1.0 + (f.fertility + f.soil_bonus - 1.0) * float(cr["soil"]))
+
+
 func harvest_field(f: Node, farmer: Node = null) -> void:
 	var skill: float = 0.7 + (farmer.level("Farming") * 0.03 if farmer else 0.3)
-	var n := maxi(1, int(round(6.0 * f.fertility * skill)))
+	var cr: Dictionary = Game.CROPS[f.crop]
+	var n := maxi(1, int(round(6.0 * crop_soil(f) * skill * float(cr["yield"]))))
 	for i in n:
-		spawn_item("grain", f.position + Vector3(rng.randf_range(-3, 3), 0, rng.randf_range(-3, 3)))
+		var it := spawn_item("grain", f.position + Vector3(rng.randf_range(-3, 3), 0, rng.randf_range(-3, 3)))
+		it.set_crop(f.crop)
+	if f.crop == "beans":
+		f.soil_bonus = minf(0.3, f.soil_bonus + 0.15)
+	else:
+		f.soil_bonus = 0.0
 	f.sown = false
 	f.ripe = false
 	f.growth = 0.0
 	f.sow_progress = 0.0
 	f.update_crops()
-	Game.post("The first harvest is in: %d sheaves of grain." % n, "good")
+	Game.post("Harvest in: %d loads of %s%s." % [n, cr["name"].to_lower(), ". Beans leave the soil richer for the next crop" if f.crop == "beans" else ""], "good")
 	objectives["harvest"] = true
 
 
@@ -930,7 +1137,7 @@ func find_task(s: Node) -> Dictionary:
 
 
 func _work_rank(s: Node, wt: String) -> int:
-	var order := ["Build", "Farm", "Haul", "Chop", "Hunt", "Forage", "Scout"]
+	var order := ["Build", "Farm", "Cook", "Haul", "Chop", "Hunt", "Forage", "Research", "Scout"]
 	var r := order.find(wt)
 	if Settler.WORK_SKILL.has(wt) and s.has_skill(Settler.WORK_SKILL[wt]):
 		r -= 10
@@ -973,35 +1180,42 @@ func _task_for(s: Node, wt: String) -> Dictionary:
 				if st.wood_delivered >= st.wood_needed and st.reserved_by == null and trees_blocking(st) == 0:
 					return _reserve(s, st, "build")
 		"Chop":
+			# splitting firewood comes first when the woodpile is low
+			var wood_reserved := 0
+			for st in structures:
+				if not st.built:
+					wood_reserved += st.wood_needed - st.wood_delivered
+			var splitters := settlers.filter(func(o): return o.task.get("type", "") == "split").size()
+			var can_split: bool = Game.stock.wood > wood_reserved and Game.stock.firewood < Game.firewood_target and splitters < 2
+			if can_split and Game.stock.firewood < 20:
+				return {"type": "split"}
 			var t := _nearest(trees, s.position, func(o): return o.marked and o.grown() and is_revealed(o.position))
 			if t:
 				return _reserve(s, t, "chop")
 			var sp := _nearest(trees, s.position, func(o): return o.planned)
 			if sp:
 				return _reserve(s, sp, "plant")
-			# no trees marked: split logs into firewood if the stockpile is short
-			var wood_reserved := 0
-			for st in structures:
-				if not st.built:
-					wood_reserved += st.wood_needed - st.wood_delivered
-			if Game.stock.wood > wood_reserved and Game.stock.firewood < Game.firewood_goal() + 10:
+			if can_split:
 				return {"type": "split"}
+		"Cook":
+			var fire := _nearest(structures, s.position, func(o): return o.kind == "fire" and o.built)
+			if fire and Game.raw_food() >= 4 and Game.food_kinds.get("meals", 0) < settlers.size() * 3 and (fire.fuel > 0.0 or Game.stock.firewood > 0):
+				return _reserve(s, fire, "cook")
+		"Research":
+			if Game.research["current"] != "":
+				var wb := _nearest(structures, s.position, func(o): return o.kind == "workbench" and o.built)
+				if wb:
+					return _reserve(s, wb, "research")
 		"Forage":
-			# marked bushes first, then anything within a short walk of the stockpile
+			# only bushes you have marked with a Harvest zone
 			var b := _nearest(bushes, s.position, func(o): return o.marked and o.berries > 0)
-			if b == null:
-				b = _nearest(bushes, s.position, func(o): return o.berries > 0 and is_revealed(o.position))
 			if b:
 				return _reserve(s, b, "forage")
 		"Hunt":
-			var d := _nearest(deer, s.position, func(o): return o.alive and is_revealed(o.position))
+			# only in hunting grounds you have painted, and never below the herd limit
+			var d := _nearest(deer, s.position, func(o): return o.alive and is_revealed(o.position) and huntable(o))
 			if d:
 				return _reserve(s, d, "hunt")
-			# no game in sight: skilled hunters go tracking into the unknown
-			if s.has_skill("Hunting"):
-				var p := _frontier_point(s)
-				if p != Vector3.INF:
-					return {"type": "scout", "pos": p, "tracking": true}
 		"Farm":
 			for st in structures:
 				if st.kind == "field" and st.reserved_by == null and ((not st.sown) or st.ripe):
@@ -1133,6 +1347,31 @@ const MAX_DROP := {"field": 1.6, "fire": 0.8}   # metres of fall across the foot
 const MAX_DROP_BUILDING := 2.2
 
 
+func _flat_spot(c: Vector3, fp: Vector2, radius: float) -> Vector4:
+	## The flattest dry spot near c for a footprint; returns (x, top height, z, fall).
+	var best := Vector4(c.x, terrain.height_at(c.x, c.z), c.z, INF)
+	for ring in range(0, int(radius) + 1, 2):
+		for k in maxi(1, ring * 3):
+			var a := TAU * k / maxf(1.0, ring * 3.0)
+			var x := c.x + cos(a) * ring
+			var z := c.z + sin(a) * ring
+			var hmin := INF
+			var hmax := -INF
+			var dry := true
+			for i in 4:
+				for j in 4:
+					var px := x - fp.x * 0.5 + fp.x * i / 3.0
+					var pz := z - fp.y * 0.5 + fp.y * j / 3.0
+					if not terrain.is_land(px, pz) or terrain.in_stream(px, pz):
+						dry = false
+					var h := terrain.height_at(px, pz)
+					hmin = minf(hmin, h)
+					hmax = maxf(hmax, h)
+			if dry and hmax - hmin < best.w - 0.05:
+				best = Vector4(x, hmax, z, hmax - hmin)
+	return best
+
+
 func _rect_of(st: Node, p: Vector3) -> Rect2:
 	var fp: Vector2 = st.footprint
 	if int(round(st.rotation.y / (PI / 2))) % 2 != 0:
@@ -1140,7 +1379,7 @@ func _rect_of(st: Node, p: Vector3) -> Rect2:
 	return Rect2(p.x - fp.x * 0.5, p.z - fp.y * 0.5, fp.x, fp.y)
 
 
-func _placement(st: Node, p: Vector3) -> Dictionary:
+func _placement(st: Node, p: Vector3, ignore: Node = null) -> Dictionary:
 	## Buildings stay level: they sit at the footprint's highest point on a foundation that
 	## reaches down to the lowest. Past the slope limit they can't be placed at all.
 	var r := _rect_of(st, p)
@@ -1170,7 +1409,7 @@ func _placement(st: Node, p: Vector3) -> Dictionary:
 		out["reason"] = "too steep (%.1f m of fall, the limit is %.1f m)" % [drop, MAX_DROP.get(st.kind, MAX_DROP_BUILDING)]
 		return out
 	for o in structures:
-		if o == st:
+		if o == st or o == ignore:
 			continue
 		if _rect_of(o, o.position).grow(0.4).intersects(r):
 			out["reason"] = "it overlaps the %s" % o.label.to_lower()
@@ -1196,6 +1435,7 @@ func _place_structure(t: String, p: Vector3, rot := 0.0) -> Node:
 	if t not in ["field", "fire", "stockpile"]:
 		st.work_needed += info["drop"] * 1.5    # deeper foundations take longer
 	if t == "field":
+		st.crop = field_crop
 		_fit_field(st)
 	# trees in the way are cut first; building waits for them
 	var r := _rect_of(st, st.position).grow(0.3)
@@ -1234,7 +1474,8 @@ func _fit_field(f: Node) -> void:
 	var soil: MeshInstance3D = f.built_parts[0]
 	soil.mesh = st.commit()
 	for c in f.crop_parts:
-		c.position.y = terrain.height_at(f.position.x + c.position.x, f.position.z + c.position.z) - f.position.y + 0.3
+		c.set_meta("ground_y", terrain.height_at(f.position.x + c.position.x, f.position.z + c.position.z) - f.position.y + 0.06)
+		c.position.y = c.get_meta("ground_y")
 	f.fertility = field_fertility(f)
 
 
@@ -1248,7 +1489,42 @@ func field_fertility(f: Node) -> float:
 	return total / n
 
 
-const PAINT_TOOLS := ["chop", "unchop", "harvest", "replant", "clear"]
+const PAINT_TOOLS := ["chop", "unchop", "harvest", "replant", "hunt", "clear"]
+
+
+func add_hunt_zone(p: Vector3) -> void:
+	for z in hunt_zones:
+		if Vector2(z.x - p.x, z.z - p.z).length() < HUNT_R * 0.8:
+			return
+	hunt_zones.append(Vector3(p.x, 0, p.z))
+	# a ring of stakes with a bow on a post marks the hunting ground
+	var m := Node3D.new()
+	m.position = Vector3(p.x, terrain.height_at(p.x, p.z), p.z)
+	add_child(m)
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = HUNT_R - 0.25
+	tm.outer_radius = HUNT_R
+	tm.rings = 48
+	tm.ring_segments = 3
+	ring.mesh = tm
+	var rm := StandardMaterial3D.new()
+	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rm.albedo_color = Color(0.55, 0.3, 0.12, 0.55)
+	rm.no_depth_test = true
+	ring.material_override = rm
+	ring.scale = Vector3(1, 0.2, 1)
+	ring.position.y = 0.4
+	m.add_child(ring)
+	var bow := Sprite3D.new()
+	bow.texture = Icons.get_icon("hunt", 48)
+	bow.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	bow.pixel_size = 0.03
+	bow.no_depth_test = true
+	bow.position.y = 3.0
+	m.add_child(bow)
+	hunt_marks.append(m)
 
 
 func _paint_chop(p: Vector3) -> void:
@@ -1264,7 +1540,15 @@ func _paint_chop(p: Vector3) -> void:
 			for b in bushes:
 				if Vector2(b.position.x - p.x, b.position.z - p.z).length() < r and is_revealed(b.position):
 					b.set_marked(true)
+		"hunt":
+			if is_revealed(p):
+				add_hunt_zone(p)
 		"clear":
+			for i in range(hunt_zones.size() - 1, -1, -1):
+				if Vector2(hunt_zones[i].x - p.x, hunt_zones[i].z - p.z).length() < r + 4.0:
+					hunt_zones.remove_at(i)
+					hunt_marks[i].queue_free()
+					hunt_marks.remove_at(i)
 			for t in trees.duplicate():
 				if Vector2(t.position.x - p.x, t.position.z - p.z).length() < r:
 					if t.planned:
@@ -1328,11 +1612,13 @@ func _hover_desc(sp: Vector2) -> String:
 		"unchop":
 			return "Drag over marked trees to unmark them."
 		"harvest":
-			return "Drag over berry bushes to have foragers pick them first, even far from camp."
+			return "Drag over berry bushes to mark them. Foragers only pick marked bushes."
+		"hunt":
+			return "Click or drag to make a hunting ground (a %d m circle). Hunters only hunt inside one, and stop when %d or fewer deer are left nearby." % [int(HUNT_R), Game.hunt_limit]
 		"replant":
 			return "Drag over open ground to mark spots for saplings. Woodcutters plant them; they grow in about 10 days."
 		"clear":
-			return "Drag to clear chop, harvest and replant marks."
+			return "Drag to clear chop, harvest, replant and hunting marks."
 	if ghost:
 		var gi := ghost_info
 		if gi.is_empty():
@@ -1411,41 +1697,88 @@ func _direct_order(s: Node, sp: Vector2) -> void:
 
 # ------------------------------------------------------------------ autoplay test harness
 
+var auto_spots: Array = []
+
+
+func _auto_place(w: String) -> bool:
+	var spots := auto_spots
+	if w == "field":
+		# a sensible player reads the soil map before laying out fields
+		spots = []
+		for r in range(12, 56, 4):
+			for a in range(0, 360, 15):
+				var q := _ground(terrain.landing + Vector3(9, 0, 0) + Vector3(cos(deg_to_rad(a)) * r, 0, sin(deg_to_rad(a)) * r))
+				if is_revealed(q):
+					spots.append(q)
+		spots.sort_custom(func(a, b): return terrain.fertility(a.x, a.z) > terrain.fertility(b.x, b.z))
+	for p in spots:
+		var tmp := E.StructureObj.new()
+		tmp.setup(w)
+		var ok: bool = _placement(tmp, p)["ok"]
+		tmp.free()
+		if ok:
+			_place_structure(w, p)
+			return true
+	return false
+
+
 func _autoplay_setup() -> void:
 	var L := terrain.landing
-	var spots := []
-	for r in [8.0, 11.0, 14.0, 17.0, 20.0]:
+	for r in [8.0, 11.0, 14.0, 17.0, 20.0, 24.0]:
 		for a in range(0, 360, 20):
-			var p := _ground(L + Vector3(9, 0, 0) + Vector3(cos(deg_to_rad(a)) * r, 0, sin(deg_to_rad(a)) * r))
-			spots.append(p)
-	var want := ["fire", "tent", "tent", "tent", "tent", "cabin", "field", "woodshed", "rack", "warehouse", "well"]
-	for w in want:
-		for p in spots:
-			var tmp := E.StructureObj.new()
-			tmp.setup(w)
-			var ok: bool = _placement(tmp, p)["ok"]
-			tmp.free()
-			if ok:
-				_place_structure(w, p)
-				break
+			auto_spots.append(_ground(L + Vector3(9, 0, 0) + Vector3(cos(deg_to_rad(a)) * r, 0, sin(deg_to_rad(a)) * r)))
+	for w in ["fire", "tent", "tent", "tent", "tent", "workbench", "woodshed", "cabin", "well"]:
+		_auto_place(w)
 	var near := trees.duplicate()
 	near.sort_custom(func(a, b): return a.position.distance_to(L) < b.position.distance_to(L))
 	for i in mini(24, near.size()):
 		near[i].set_marked(true)
+	# berries near camp, and a hunting ground on the nearest herd
+	for b in bushes:
+		if b.position.distance_to(L) < 45.0:
+			b.set_marked(true)
+	var by_dist := deer.duplicate()
+	by_dist.sort_custom(func(a, b): return a.position.distance_to(L) < b.position.distance_to(L))
+	for d in by_dist:
+		if hunt_zones.size() >= 2:
+			break
+		add_hunt_zone(d.home)
+	Game.research["current"] = "storehouse"
 	print("AUTOPLAY site=%s structures=%d trees=%d marked=24 bushes=%d deer=%d" % [Game.site["name"], structures.size(), trees.size(), bushes.size(), deer.size()])
 	tool = "replant"
 	_paint_chop(_ground(L + Vector3(14, 0, 14)))
 	tool = ""
+	var order := ["storehouse", "drying", "garden", "hearth", "axes", "timber"]
 	Game.day_started.connect(func(d):
 		if d == 2:
 			break_up_ship()
-		var acts := {}
-		for s in settlers:
-			acts[s.activity] = acts.get(s.activity, 0) + 1
+		for b in bushes:
+			if is_revealed(b.position) and b.position.distance_to(L) < 90.0:
+				b.set_marked(true)
+		if Game.research["current"] == "":
+			for id in order:
+				if Game.tech_available(id):
+					Game.research["current"] = id
+					break
+		if Game.tech_done("storehouse") and not structures.any(func(o): return o.kind == "warehouse"):
+			_auto_place("warehouse")
+		if Game.tech_done("drying") and not structures.any(func(o): return o.kind == "rack"):
+			_auto_place("rack")
+		var nf := structures.filter(func(o): return o.kind == "field").size()
+		if d >= 2 and nf < 2:
+			field_crop = "potatoes" if nf == 1 else "wheat"
+			_auto_place("field")
+		elif Game.tech_done("garden") and nf < 3:
+			field_crop = "beans"
+			_auto_place("field")
+		if d == 7:
+			for st in structures:
+				if st.kind == "tent" and st.built and can_upgrade(st) == "":
+					start_upgrade(st)
+					break
 		var moods := settlers.map(func(s): return s.mood())
 		var lvls := settlers.map(func(s): return s.data["levels"][s.data["skills"][0]])
-		var saplings := trees.filter(func(t): return t.growth < 1.0 and not t.planned).size()
-		print("DAY %d stock=%s built=%s explored=%d%% moods=%s top-skill=%s saplings=%d" % [d, Game.stock, structures.filter(func(x): return x.built).map(func(x): return x.kind), explored_percent(), moods, lvls, saplings]))
+		print("DAY %d stock=%s food=%s built=%s research=%s explored=%d%% moods=%s top-skill=%s deer=%d" % [d, Game.stock, Game.food_kinds, structures.filter(func(x): return x.built).map(func(x): return x.kind), Game.research["done"], explored_percent(), moods, lvls, deer.filter(func(x): return x.alive).size()]))
 
 
 func _maybe_shot(h: int) -> void:
@@ -1459,6 +1792,33 @@ func _maybe_shot(h: int) -> void:
 			if s[2] == "camp_close" and settlers.size() > 0:
 				select(settlers[0])
 				cam.position = settlers[0].position
+			if s[2] != "camp_close":
+				select(null)
+			hud.dock_panel.visible = false
+			soil_overlay = false
+			_apply_soil()
+			match s[2]:
+				"build_menu":
+					hud._open_tab("Build")
+				"props":
+					var focus: Node = nearest_built("rack", stockpile.position)
+					if focus == null:
+						focus = nearest_built("woodshed", stockpile.position)
+					if focus:
+						cam.position = focus.position
+					var t := _nearest(trees, cam.position, func(o): return o.marked)
+					if t:
+						t.set_marked(true)
+				"soil":
+					soil_overlay = true
+					_apply_soil()
+					hud._open_tab("Zones")
+				"research":
+					hud._open_tab("Research")
+					var wb := nearest_built("workbench", stockpile.position)
+					if wb:
+						cam.position = wb.position
+						select(wb)
 			for i in 30:
 				await get_tree().process_frame
 			await RenderingServer.frame_post_draw
@@ -1478,7 +1838,20 @@ const COSTS := {
 	"woodshed": {"wood": 8, "hours": 4.0},
 	"rack": {"wood": 4, "hours": 2.0},
 	"well": {"wood": 6, "hours": 8.0},
+	"workbench": {"wood": 6, "hours": 3.0},
+	"house": {"wood": 30, "hours": 14.0},
 }
+const TECH_FOR := {"warehouse": "storehouse", "rack": "drying", "house": "timber"}
+const UPGRADES := {"tent": "cabin", "cabin": "house"}
+
+
+func unlocked(kind: String) -> bool:
+	return Game.tech_done(TECH_FOR.get(kind, ""))
+
+
+func needs_text(kind: String) -> String:
+	var t: String = TECH_FOR.get(kind, "")
+	return "" if t == "" else "Needs research: %s" % Game.TECHS[t]["name"]
 
 
 func cost_text(kind: String) -> String:
