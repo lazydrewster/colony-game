@@ -1296,10 +1296,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_R:
 				if ghost:
 					ghost.rotation.y += PI / 2
+					ghost.set_meta("turned", true)
 	if event is InputEventMouseMotion:
 		var hit = _mouse_ground(event.position)
 		if hit != null:
 			if ghost:
+				if not ghost.has_meta("turned") and ghost.kind not in ["field", "fire"]:
+					# doors face the camera by default, so you see the front of what you build
+					var to_cam: Vector3 = cam.cam.global_position - hit
+					ghost.rotation.y = snappedf(atan2(to_cam.x, to_cam.z), PI / 2)
 				var info := _placement(ghost, hit)
 				ghost.position = Vector3(hit.x, info["y"], hit.z)
 				ghost.visible = true

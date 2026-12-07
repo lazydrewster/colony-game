@@ -434,6 +434,10 @@ class StructureObj extends WorldObj:
 		for sz in [-1.4, 1.4]:
 			_p(M.cyl(0.03, 0.03, 1.45, 5), LOG_DARK, Vector3(0, 0.72, sz))
 		_p(M.prism(2.1, 1.4, 0.04), CANVAS.darkened(0.12), Vector3(0, 0.7, -1.38))
+		# the doorway: a dark opening between the tied-back flaps
+		_p(M.prism(1.05, 1.25, 0.02), Color(0.12, 0.09, 0.07), Vector3(0, 0.63, 1.38))
+		for sx in [-1, 1]:
+			_p(M.cyl(0.012, 0.012, 0.3, 4), Color(0.7, 0.6, 0.45), Vector3(sx * 0.62, 0.75, 1.5), Vector3(0, 0, PI / 2))
 		for sx in [-1, 1]:
 			var flap := _p(M.prism(1.0, 1.35, 0.03), CANVAS, Vector3(sx * 0.6, 0.68, 1.5), Vector3(0, sx * 0.5, 0))
 			flap.scale = Vector3(1.0, 1.0, 1.0)
@@ -502,13 +506,11 @@ class StructureObj extends WorldObj:
 			for sx in [-1, 1]:
 				_p(M.cyl(r, r, d + 0.5, 7), tint.darkened(0.06), Vector3(sx * w * 0.5, y + 0.16, 0), Vector3(PI / 2, 0, 0))
 			top = y + 0.32
-		# door and window on the front (+z)
-		var dw := 1.8 if wide_door else 0.9
-		_p(M.box(Vector3(dw, 1.75, 0.1)), Color(0.28, 0.19, 0.11), Vector3(0.6 if not wide_door else 0.0, 0.88, d * 0.5 + 0.14))
-		_p(M.box(Vector3(dw + 0.2, 0.12, 0.14)), LOG_DARK, Vector3(0.6 if not wide_door else 0.0, 1.8, d * 0.5 + 0.16))
+		# door and window on the front (+z), a window at the back
+		_door(Vector3(0.6 if not wide_door else 0.0, 0.0, d * 0.5 + 0.17), 1.7 if wide_door else 0.95, 1.85, wide_door)
 		if not wide_door:
-			_p(M.box(Vector3(0.65, 0.55, 0.08)), Color(0.22, 0.27, 0.32), Vector3(-1.1, 1.3, d * 0.5 + 0.14))
-			_p(M.box(Vector3(0.05, 0.6, 0.1)), LOG_DARK, Vector3(-1.1, 1.3, d * 0.5 + 0.17))
+			_window(Vector3(-1.1, 1.3, d * 0.5 + 0.16), 0.7, 0.6, 1)
+			_window(Vector3(0.0, 1.3, -d * 0.5 - 0.16), 0.7, 0.6, -1)
 		# gables and roof
 		var rise := w * 0.34
 		for sz in [-1, 1]:
@@ -538,6 +540,20 @@ class StructureObj extends WorldObj:
 			for j in 4:
 				_p(M.cyl(0.08, 0.08, 1.9, 6), LOG.lightened(0.05 * ((i + j) % 2)), Vector3(-0.9 + j * 0.6, 0.12 + i * 0.17, -0.2), Vector3(PI / 2, 0, 0)).scale = Vector3(1, 1, 1)
 		_p(M.box(Vector3(3.6, 0.08, 2.8)), Color(0.38, 0.28, 0.2), Vector3(0, 1.85, 0), Vector3(-0.17, 0, 0))
+		# board walls with gaps for air (firewood dries better), and a door on the front
+		var board := Color(0.5, 0.37, 0.24)
+		for i in 9:
+			_p(M.box(Vector3(0.3, 1.9, 0.04)), board.lightened(0.04 * (i % 2)), Vector3(-1.45 + i * 0.36, 0.95, -1.12))
+		for sx in [-1, 1]:
+			for i in 6:
+				var h := 1.85 - i * 0.05
+				_p(M.box(Vector3(0.04, h, 0.3)), board.darkened(0.04 * (i % 2)), Vector3(sx * 1.52, h * 0.5, -0.95 + i * 0.37))
+		for i in 6:
+			if i == 3 or i == 4:
+				continue
+			_p(M.box(Vector3(0.3, 1.55, 0.04)), board.lightened(0.04 * (i % 2)), Vector3(-1.45 + i * 0.36 + (0.36 if i > 4 else 0.0), 0.78, 1.12))
+		_p(M.box(Vector3(0.3, 1.55, 0.04)), board, Vector3(1.43, 0.78, 1.12))
+		_door(Vector3(0.0 + 0.36 * 0.5 + 0.18, 0.0, 1.16), 0.8, 1.55, false)
 		# the chopping block out front, with an axe sunk in it and split wood scattered round
 		chop_spot = Vector3(1.0, 0, 2.3)
 		_p(M.cyl(0.32, 0.36, 0.55, 9), LOG, chop_spot + Vector3(0, 0.27, 0))
@@ -659,7 +675,7 @@ class StructureObj extends WorldObj:
 				var z := -d * 0.5 + d * i / 4.0
 				_p(M.box(Vector3(0.06, wall_h, 0.16)), frame, Vector3(sx * (w * 0.5 + 0.1), 0.35 + wall_h * 0.5, z))
 		# door and windows (front, +z)
-		_p(M.box(Vector3(1.0, 1.9, 0.08)), Color(0.32, 0.2, 0.12), Vector3(0, 1.3, d * 0.5 + 0.13))
+		_door(Vector3(0, 0.35, d * 0.5 + 0.17), 1.05, 1.95, false)
 		for x in [-w * 0.3, w * 0.3]:
 			_p(M.box(Vector3(0.75, 0.7, 0.06)), Color(0.22, 0.3, 0.36), Vector3(x, 1.75, d * 0.5 + 0.12))
 			_p(M.box(Vector3(0.05, 0.7, 0.08)), frame, Vector3(x, 1.75, d * 0.5 + 0.14))
@@ -680,6 +696,45 @@ class StructureObj extends WorldObj:
 		_p(M.box(Vector3(0.25, 0.25, d + 1.1)), frame, Vector3(0, top + rise + 0.1, 0))
 		for i in 12:
 			_p(M.box(Vector3(0.9, 0.5, 0.9)), STONE.lightened(0.05 * float(i % 3)), Vector3(-w * 0.25, 0.25 + i * 0.5, -d * 0.2))
+
+	func _door(at: Vector3, w: float, h: float, double: bool) -> void:
+		## A plank door in a frame: boards, a Z brace, iron hinges and a handle, and a step.
+		var frame := Color(0.3, 0.2, 0.12)
+		var plank := Color(0.42, 0.28, 0.16)
+		var iron := Color(0.2, 0.2, 0.22)
+		var y0 := at.y
+		for sx in [-1, 1]:
+			_p(M.box(Vector3(0.12, h + 0.1, 0.14)), frame, Vector3(at.x + sx * (w * 0.5 + 0.06), y0 + (h + 0.1) * 0.5, at.z))
+		_p(M.box(Vector3(w + 0.36, 0.14, 0.16)), frame, Vector3(at.x, y0 + h + 0.07, at.z))
+		var leaves := 2 if double else 1
+		var lw := w / leaves
+		for l in leaves:
+			var cx := at.x - w * 0.5 + lw * (l + 0.5)
+			var boards := maxi(3, int(round(lw / 0.2)))
+			for b in boards:
+				_p(M.box(Vector3(lw / boards - 0.012, h, 0.06)), plank.lightened(0.05 * ((b + l) % 2)), Vector3(cx - lw * 0.5 + lw * (b + 0.5) / boards, y0 + h * 0.5, at.z + 0.02))
+			for yy in [0.22, 0.78]:
+				_p(M.box(Vector3(lw * 0.92, 0.1, 0.04)), plank.darkened(0.15), Vector3(cx, y0 + h * yy, at.z + 0.07))
+			var diag := _p(M.box(Vector3(0.09, h * 0.62, 0.035)), plank.darkened(0.15), Vector3(cx, y0 + h * 0.5, at.z + 0.07))
+			diag.rotation.z = atan2(lw * 0.85, h * 0.56) * (1 if l == 0 else -1)
+			var hinge_x := cx - lw * 0.5 + 0.12 if l == 0 else cx + lw * 0.5 - 0.12
+			for yy in [0.22, 0.78]:
+				_p(M.box(Vector3(0.28, 0.05, 0.03)), iron, Vector3(hinge_x + (0.08 if l == 0 else -0.08), y0 + h * yy, at.z + 0.1))
+			var handle_x := cx + lw * 0.5 - 0.12 if l == 0 else cx - lw * 0.5 + 0.12
+			_p(M.sphere(0.045, 6), Color(0.55, 0.5, 0.35), Vector3(handle_x, y0 + h * 0.5, at.z + 0.12))
+		_p(M.box(Vector3(w + 0.5, 0.12, 0.5)), STONE, Vector3(at.x, y0 + 0.02, at.z + 0.35))
+
+	func _window(at: Vector3, w: float, h: float, facing: int) -> void:
+		## Glazed window with a frame, a cross bar and shutters.
+		var frame := Color(0.3, 0.2, 0.12)
+		var z := at.z
+		_p(M.box(Vector3(w, h, 0.05)), Color(0.2, 0.27, 0.33), at)
+		_p(M.box(Vector3(w + 0.12, 0.08, 0.1)), frame, Vector3(at.x, at.y + h * 0.5, z + facing * 0.02))
+		_p(M.box(Vector3(w + 0.2, 0.08, 0.16)), frame, Vector3(at.x, at.y - h * 0.5, z + facing * 0.04))
+		_p(M.box(Vector3(0.04, h, 0.08)), frame, Vector3(at.x, at.y, z + facing * 0.02))
+		_p(M.box(Vector3(w, 0.04, 0.08)), frame, Vector3(at.x, at.y, z + facing * 0.02))
+		for sx in [-1, 1]:
+			_p(M.box(Vector3(w * 0.5, h, 0.04)), Color(0.35, 0.42, 0.3), Vector3(at.x + sx * w * 0.78, at.y, z + facing * 0.03))
 
 	func set_lit(on: bool) -> void:
 		## Lamplight in the windows when people are home after dark.

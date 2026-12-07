@@ -120,41 +120,85 @@ func _build_model() -> void:
 	r.seed = hash(data["name"])
 	var trousers: Color = [Color(0.28, 0.25, 0.22), Color(0.35, 0.3, 0.22), Color(0.22, 0.25, 0.3), Color(0.4, 0.36, 0.3)][r.randi() % 4]
 	var boots := Color(0.2, 0.14, 0.1)
+	var leather := Color(0.32, 0.21, 0.12)
 	var h: float = data["height"]
+	var female := r.randf() < 0.45
 	body = Node3D.new()
 	add_child(body)
+	# pelvis joins the legs to the body
+	M.part(M.capsule(0.17, 0.4), trousers, Vector3(0, 0.86, 0), body).scale = Vector3(1.15, 0.6, 0.85)
 	for side in [1, -1]:
 		var leg := Node3D.new()
-		leg.position = Vector3(0.11 * side, 0.82, 0)
+		leg.position = Vector3(0.1 * side, 0.84, 0)
 		body.add_child(leg)
-		M.part(M.capsule(0.085, 0.55), trousers, Vector3(0, -0.24, 0), leg)
-		M.part(M.capsule(0.075, 0.45), trousers.darkened(0.08), Vector3(0, -0.55, 0.01), leg)
-		M.part(M.box(Vector3(0.14, 0.1, 0.24)), boots, Vector3(0, -0.77, 0.04), leg)
+		M.part(M.sphere(0.09, 8), trousers, Vector3.ZERO, leg)
+		M.part(M.capsule(0.088, 0.46), trousers, Vector3(0, -0.2, 0), leg)
+		var knee := Node3D.new()
+		knee.position = Vector3(0, -0.4, 0)
+		leg.add_child(knee)
+		M.part(M.sphere(0.08, 7), trousers.darkened(0.05), Vector3.ZERO, knee)
+		M.part(M.capsule(0.078, 0.42), trousers.darkened(0.06), Vector3(0, -0.17, 0), knee)
+		# boots with a cuff and a sole
+		M.part(M.cyl(0.085, 0.08, 0.2, 8), boots, Vector3(0, -0.31, 0), knee)
+		M.part(M.cyl(0.092, 0.092, 0.04, 8), leather.lightened(0.1), Vector3(0, -0.21, 0), knee)
+		M.part(M.box(Vector3(0.14, 0.09, 0.26)), boots, Vector3(0, -0.39, 0.05), knee)
+		M.part(M.box(Vector3(0.15, 0.025, 0.28)), Color(0.1, 0.07, 0.05), Vector3(0, -0.435, 0.05), knee)
+		leg.set_meta("knee", knee)
 		if side == 1:
 			leg_l = leg
 		else:
 			leg_r = leg
-	M.part(M.capsule(0.2, 0.62), shirt, Vector3(0, 1.12, 0), body).scale = Vector3(1.05, 1, 0.8)
-	M.part(M.cyl(0.19, 0.19, 0.06, 10), Color(0.25, 0.17, 0.1), Vector3(0, 0.9, 0), body).scale = Vector3(1.05, 1, 0.82)
-	M.part(M.box(Vector3(0.06, 0.05, 0.02)), Color(0.75, 0.65, 0.35), Vector3(0, 0.9, 0.16), body)
+	# torso: shirt, a waistcoat or apron by role, collar, buttons, belt with buckle and pouch
+	M.part(M.capsule(0.2, 0.62), shirt, Vector3(0, 1.13, 0), body).scale = Vector3(1.05, 1, 0.78)
+	if female:
+		M.part(M.cyl(0.21, 0.3, 0.42, 12), shirt.darkened(0.12), Vector3(0, 0.78, 0), body).scale = Vector3(1, 1, 0.85)
+	for i in 3:
+		M.part(M.sphere(0.017, 5), Color(0.85, 0.8, 0.65), Vector3(0, 1.02 + i * 0.11, 0.158), body)
+	M.part(M.cyl(0.11, 0.13, 0.06, 10), shirt.lightened(0.25), Vector3(0, 1.44, 0.01), body)
+	for sx in [-1, 1]:
+		M.part(M.box(Vector3(0.09, 0.05, 0.02)), shirt.lightened(0.25), Vector3(sx * 0.05, 1.42, 0.115), body).rotation.z = sx * 0.5
+	M.part(M.cyl(0.195, 0.195, 0.07, 12), leather, Vector3(0, 0.95, 0), body).scale = Vector3(1.05, 1, 0.82)
+	M.part(M.box(Vector3(0.07, 0.06, 0.02)), Color(0.75, 0.65, 0.35), Vector3(0, 0.95, 0.165), body)
+	M.part(M.box(Vector3(0.1, 0.12, 0.06)), leather.lightened(0.08), Vector3(0.15, 0.88, 0.1), body).rotation.y = -0.5
 	match role:
 		"Building", "Woodcutting":
-			M.part(M.box(Vector3(0.3, 0.42, 0.04)), Color(0.55, 0.42, 0.28), Vector3(0, 1.0, 0.15), body)
+			M.part(M.box(Vector3(0.3, 0.46, 0.03)), Color(0.55, 0.42, 0.28), Vector3(0, 0.98, 0.165), body)
+			M.part(M.box(Vector3(0.12, 0.08, 0.02)), Color(0.45, 0.34, 0.22), Vector3(0.06, 0.92, 0.185), body)
 		"Hunting", "Scouting":
-			M.part(M.capsule(0.21, 0.5), shirt.darkened(0.25), Vector3(0, 1.17, -0.02), body).scale = Vector3(1.08, 1, 0.82)
-	M.part(M.cyl(0.06, 0.07, 0.1, 6), skin, Vector3(0, 1.47, 0), body)
+			for sx in [-1, 1]:
+				M.part(M.box(Vector3(0.14, 0.44, 0.04)), shirt.darkened(0.3), Vector3(sx * 0.1, 1.14, 0.15), body).rotation.z = sx * -0.06
+		"Cooking":
+			M.part(M.box(Vector3(0.32, 0.55, 0.03)), Color(0.9, 0.88, 0.82), Vector3(0, 0.98, 0.165), body)
+		"Research":
+			for sx in [-1, 1]:
+				M.part(M.box(Vector3(0.14, 0.5, 0.04)), Color(0.22, 0.22, 0.3), Vector3(sx * 0.1, 1.1, 0.15), body)
+	# neck and head
+	M.part(M.cyl(0.06, 0.07, 0.12, 8), skin, Vector3(0, 1.5, 0), body)
 	var head := Node3D.new()
-	head.position = Vector3(0, 1.64, 0)
+	head.position = Vector3(0, 1.66, 0)
 	body.add_child(head)
-	M.part(M.sphere(0.15, 10), skin, Vector3.ZERO, head).scale = Vector3(0.95, 1.08, 1.0)
-	M.part(M.sphere(0.155, 10), hair, Vector3(0, 0.05, -0.025), head).scale = Vector3(1.0, 0.85, 1.0)
-	if r.randf() < 0.4:
-		M.part(M.sphere(0.12, 8), hair, Vector3(0, -0.05, -0.08), head).scale = Vector3(1.0, 1.2, 0.8)
-	for sx in [-0.05, 0.05]:
-		M.part(M.sphere(0.018, 4), Color(0.08, 0.06, 0.05), Vector3(sx, 0.02, 0.135), head)
-	M.part(M.sphere(0.025, 5), skin.darkened(0.08), Vector3(0, -0.02, 0.15), head)
-	if r.randf() < 0.3:
-		M.part(M.sphere(0.09, 6), hair, Vector3(0, -0.09, 0.08), head).scale = Vector3(1.0, 0.8, 0.7)
+	M.part(M.sphere(0.15, 12), skin, Vector3.ZERO, head).scale = Vector3(0.93, 1.08, 1.0)
+	M.part(M.sphere(0.1, 8), skin, Vector3(0, -0.07, 0.04), head).scale = Vector3(1.0, 0.8, 1.0)
+	for sx in [-1, 1]:
+		# ears, eyes with whites, brows, cheeks
+		M.part(M.sphere(0.035, 6), skin.darkened(0.05), Vector3(sx * 0.14, 0.0, 0.0), head).scale = Vector3(0.6, 1.0, 0.8)
+		M.part(M.sphere(0.026, 6), Color(0.95, 0.94, 0.9), Vector3(sx * 0.052, 0.025, 0.128), head).scale = Vector3(1.2, 0.85, 0.6)
+		M.part(M.sphere(0.015, 5), Color(0.15, 0.1, 0.06) if r.randf() < 0.6 else Color(0.2, 0.32, 0.45), Vector3(sx * 0.052, 0.025, 0.142), head)
+		M.part(M.box(Vector3(0.05, 0.012, 0.02)), hair.darkened(0.2), Vector3(sx * 0.054, 0.068, 0.135), head).rotation.z = sx * -0.12
+		M.part(M.sphere(0.025, 5), skin.lerp(Color(0.85, 0.4, 0.35), 0.25), Vector3(sx * 0.075, -0.03, 0.115), head)
+	M.part(M.cyl(0.0, 0.026, 0.06, 5), skin.darkened(0.08), Vector3(0, -0.005, 0.15), head).rotation.x = PI / 2
+	M.part(M.box(Vector3(0.05, 0.012, 0.02)), Color(0.5, 0.22, 0.2), Vector3(0, -0.065, 0.135), head)
+	# hair: cap of hair, then a style
+	M.part(M.sphere(0.157, 12), hair, Vector3(0, 0.05, -0.025), head).scale = Vector3(1.0, 0.85, 1.0)
+	if female:
+		M.part(M.sphere(0.13, 8), hair, Vector3(0, -0.06, -0.1), head).scale = Vector3(1.05, 1.3, 0.75)
+		if r.randf() < 0.5:
+			M.part(M.sphere(0.06, 6), hair, Vector3(0, 0.02, -0.17), head)
+	else:
+		if r.randf() < 0.45:
+			# a beard
+			M.part(M.sphere(0.09, 7), hair, Vector3(0, -0.1, 0.07), head).scale = Vector3(1.05, 0.8, 0.7)
+			M.part(M.box(Vector3(0.08, 0.02, 0.02)), hair, Vector3(0, -0.045, 0.14), head)
 	# role hats make jobs readable at a glance
 	match role:
 		"Farming":
@@ -176,23 +220,32 @@ func _build_model() -> void:
 			M.part(M.box(Vector3(0.3, 0.02, 0.1)), Color(0.55, 0.42, 0.25), Vector3(0, 0.04, 0.15), head)
 		"Foraging":
 			M.part(M.sphere(0.165, 8), Color(0.55, 0.3, 0.5), Vector3(0, 0.05, -0.02), head).scale = Vector3(1.05, 0.75, 1.05)
-	# arms: the right one carries the tool
-	var arm_l := Node3D.new()
-	arm_l.position = Vector3(-0.25, 1.36, 0)
-	body.add_child(arm_l)
-	M.part(M.capsule(0.065, 0.55), shirt.darkened(0.1), Vector3(0, -0.24, 0), arm_l)
-	M.part(M.sphere(0.06, 6), skin, Vector3(0, -0.53, 0), arm_l)
+	# arms: shoulder, upper arm, elbow, forearm with a rolled cuff, hand; the right one carries the tool
+	var arms := []
+	for side in [-1, 1]:
+		var arm := Node3D.new()
+		arm.position = Vector3(0.235 * side, 1.37, 0)
+		body.add_child(arm)
+		M.part(M.sphere(0.085, 8), shirt.darkened(0.05), Vector3.ZERO, arm)
+		M.part(M.capsule(0.068, 0.32), shirt.darkened(0.08), Vector3(0, -0.13, 0), arm)
+		var elbow := Node3D.new()
+		elbow.position = Vector3(0, -0.28, 0)
+		arm.add_child(elbow)
+		M.part(M.sphere(0.064, 7), shirt.darkened(0.08), Vector3.ZERO, elbow)
+		M.part(M.capsule(0.058, 0.24), shirt.darkened(0.1), Vector3(0, -0.09, 0), elbow)
+		M.part(M.cyl(0.066, 0.066, 0.05, 8), shirt.lightened(0.2), Vector3(0, -0.16, 0), elbow)
+		M.part(M.capsule(0.045, 0.14), skin, Vector3(0, -0.21, 0), elbow)
+		M.part(M.sphere(0.052, 7), skin, Vector3(0, -0.29, 0.01), elbow).scale = Vector3(0.9, 1.1, 0.75)
+		arm.set_meta("elbow", elbow)
+		arms.append(arm)
+	var arm_l: Node3D = arms[0]
 	arm_l.set_meta("arm", true)
 	body.set_meta("arm_l", arm_l)
-	arm_tool = Node3D.new()
-	arm_tool.position = Vector3(0.25, 1.36, 0)
-	body.add_child(arm_tool)
-	M.part(M.capsule(0.065, 0.55), shirt.darkened(0.1), Vector3(0, -0.24, 0), arm_tool)
-	M.part(M.sphere(0.06, 6), skin, Vector3(0, -0.53, 0), arm_tool)
+	arm_tool = arms[1]
 	var tool := Node3D.new()
-	tool.position = Vector3(0, -0.55, 0.05)
+	tool.position = Vector3(0, -0.29, 0.05)
 	tool.rotation.x = PI / 2.3
-	arm_tool.add_child(tool)
+	arm_tool.get_meta("elbow").add_child(tool)
 	var handle := Color(0.48, 0.34, 0.2)
 	var metal := Color(0.45, 0.46, 0.5)
 	match role:
@@ -819,10 +872,18 @@ func _animate(hours: float, moving: bool, working: bool) -> void:
 	body.position.y = lying * 0.25
 	var arm_l: Node3D = body.get_meta("arm_l")
 	var carrying_now := not carrying.is_empty()
+	var knee_l: Node3D = leg_l.get_meta("knee")
+	var knee_r: Node3D = leg_r.get_meta("knee")
+	var elbow_l: Node3D = arm_l.get_meta("elbow")
+	var elbow_r: Node3D = arm_tool.get_meta("elbow")
 	if moving and not sleeping:
 		var s := sin(anim_t * 9.0)
 		leg_l.rotation.x = s * 0.6
 		leg_r.rotation.x = -s * 0.6
+		knee_l.rotation.x = maxf(0.0, -cos(anim_t * 9.0)) * 0.9
+		knee_r.rotation.x = maxf(0.0, cos(anim_t * 9.0)) * 0.9
+		elbow_l.rotation.x = -0.35
+		elbow_r.rotation.x = -0.35
 		body.position.y = absf(s) * 0.05
 		if carrying_now:
 			arm_l.rotation.x = -2.6
@@ -833,10 +894,18 @@ func _animate(hours: float, moving: bool, working: bool) -> void:
 	elif working:
 		leg_l.rotation.x = 0.15
 		leg_r.rotation.x = -0.1
+		knee_l.rotation.x = 0.2
+		knee_r.rotation.x = 0.1
+		elbow_l.rotation.x = -0.5
+		elbow_r.rotation.x = -0.3 - absf(sin(anim_t * 5.0)) * 0.6
 		arm_l.rotation.x = -0.6
 		arm_tool.rotation.x = -1.6 + absf(sin(anim_t * 5.0)) * 1.9
 	else:
 		leg_l.rotation.x = lerpf(leg_l.rotation.x, 0.0, 0.2)
 		leg_r.rotation.x = lerpf(leg_r.rotation.x, 0.0, 0.2)
+		knee_l.rotation.x = lerpf(knee_l.rotation.x, 0.0, 0.2)
+		knee_r.rotation.x = lerpf(knee_r.rotation.x, 0.0, 0.2)
+		elbow_l.rotation.x = lerpf(elbow_l.rotation.x, -0.6 if carrying_now else -0.1, 0.2)
+		elbow_r.rotation.x = lerpf(elbow_r.rotation.x, -0.6 if carrying_now else -0.1, 0.2)
 		arm_l.rotation.x = lerpf(arm_l.rotation.x, -2.6 if carrying_now else 0.0, 0.2)
 		arm_tool.rotation.x = lerpf(arm_tool.rotation.x, -2.6 if carrying_now else 0.0, 0.2)
