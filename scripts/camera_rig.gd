@@ -6,6 +6,7 @@ var cam: Camera3D
 var distance := 60.0
 var target_distance := 60.0
 var yaw := -PI / 2
+var tilt := 0.0           # added to the automatic pitch: tilt the view yourself (Page Up/Down, right-drag)
 var follow: Node3D = null
 var bounds := Rect2(0, 0, 192, 192)
 var terrain
@@ -23,7 +24,7 @@ func _ready() -> void:
 
 
 func pitch_for(d: float) -> float:
-	return deg_to_rad(lerpf(-28.0, -62.0, clampf((d - 8.0) / 80.0, 0.0, 1.0)))
+	return clampf(deg_to_rad(lerpf(-28.0, -62.0, clampf((d - 8.0) / 80.0, 0.0, 1.0))) + tilt, deg_to_rad(-88.0), deg_to_rad(-6.0))
 
 
 func _apply() -> void:
@@ -47,6 +48,10 @@ func _process(delta: float) -> void:
 		yaw += delta * 1.6
 	if Input.is_key_pressed(KEY_E):
 		yaw -= delta * 1.6
+	if Input.is_key_pressed(KEY_PAGEUP):
+		tilt = clampf(tilt + delta * 0.8, -0.9, 0.7)
+	if Input.is_key_pressed(KEY_PAGEDOWN):
+		tilt = clampf(tilt - delta * 0.8, -0.9, 0.7)
 	if move != Vector2.ZERO:
 		follow = null
 		var speed := 18.0 + distance * 0.9
@@ -74,9 +79,24 @@ func handle_input(event: InputEvent) -> bool:
 		if event.button_index == MOUSE_BUTTON_MIDDLE:
 			dragging_mid = event.pressed
 			return true
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			# right-drag orbits and tilts; a right-click without dragging still gives orders
+			if event.pressed:
+				dragging_rot = true
+				rot_drag_moved = 0.0
+				return true
+			dragging_rot = false
+			return rot_drag_moved > 6.0
+	if event is InputEventMouseMotion and dragging_rot:
+		rot_drag_moved += event.relative.length()
+		if rot_drag_moved > 6.0:
+			yaw -= event.relative.x * 0.008
+			tilt = clampf(tilt - event.relative.y * 0.005, -0.9, 0.7)
+		return true
 	if event is InputEventMouseMotion and dragging_mid:
 		if event.shift_pressed:
 			yaw -= event.relative.x * 0.008
+			tilt = clampf(tilt - event.relative.y * 0.005, -0.9, 0.7)
 		else:
 			follow = null
 			var k := distance * 0.0022

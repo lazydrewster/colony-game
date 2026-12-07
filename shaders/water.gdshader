@@ -10,6 +10,7 @@ uniform sampler2D height_tex : filter_linear;
 uniform float world_size = 256.0;
 uniform float use_shore = 0.0;
 uniform float flow = 0.0;
+uniform float fade_at_sea = 0.0;   // rivers: melt into the sea where the ground drops below sea level
 
 varying vec3 wp;
 
@@ -40,6 +41,13 @@ void fragment() {
 		float foam = clamp(edge + bands * 0.8, 0.0, 1.0) * smoothstep(0.3, 0.6, n2 + 0.3);
 		c = mix(c, vec3(0.95, 0.95, 0.9), foam);
 		alpha = max(alpha, foam);
+	}
+	if (fade_at_sea > 0.5) {
+		vec2 huv = wp.xz / world_size;
+		float g = texture(height_tex, huv).r;
+		float keep = smoothstep(-0.7, 0.15, g + (n - 0.5) * 0.3);
+		c = mix(shallow * 1.15, c, keep);
+		alpha *= keep;
 	}
 	ALBEDO = c;
 	ROUGHNESS = 0.3;

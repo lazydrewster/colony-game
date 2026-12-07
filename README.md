@@ -84,14 +84,43 @@ nights, and prepare for the first winter. All art is placeholder (primitive shap
   settlers (faces, clothes, jointed limbs); the river ends at the shore in a widening mouth; a more
   detailed landing chart; distinct log and firewood icons; builders fell trees on their own site.
 
+### Round 5 additions
+
+- **Slower and harder.** A day is 6 minutes at 1x (a year about 2 hours); speeds are 1x to 4x.
+  Sowing only in spring and summer, crops grow slowly in autumn and not at all in winter, yields
+  are about 20% lower, deer come back more slowly and research takes about twice as long.
+- **Raw and ready food.** The top bar shows ready food (meals, stew, berries, eggs, milk, fruit,
+  stores) and raw food (meat, fish, grain, potatoes) separately. Raw food must be cooked; people eat
+  it raw only when starving, which costs mood and can make them sick.
+- **New food:** snare lines (rabbits, best away from camp), chicken coop (eggs) and goat pen (milk)
+  after Husbandry, forest foraging with Woodlore (mushrooms, nuts and herbs, spring to autumn),
+  berry fields and orchards (Berries, then Orchards research). Fishing now lands fish onto a pile on
+  the dock. "Fish and forage the woods until food reaches" (Zones tab) stops it at a threshold.
+- **Kitchen** (research): cooks stew, which goes further and lifts mood more, using firewood.
+- **Families.** Happy adult couples can have a baby when there is a free bed and food above the
+  winter goal, at most one birth every 5 days. Children grow up in a year and help with light
+  chores from about halfway.
+- **Forester's lodge** (Forestry research) tends and replants nearby trees; choose pine, oak or
+  birch to replant.
+- **Warm homes.** On cold nights cabins and houses burn firewood (chimney smoke shows it); a cold
+  stove costs mood.
+- **Interface:** build menu in category tabs, research tracker under the speed buttons (blinks when
+  a project is done), a getting-started guide, painted zone colours while a zone tool is selected,
+  a hammer sign over buildings marked for dismantling, a °C/°F toggle (click the temperature).
+- **Camera:** right-drag to turn all the way around and tilt (Page Up/Down also tilt); buildings
+  between the camera and what you are looking at fade out.
+- **Also:** stairs up to doors on raised foundations, slower path wear, a hand-drawn landing chart,
+  and the river now flows into the sea instead of stopping on the sand.
+
 ### Controls
 
 | Action | Input |
 | --- | --- |
 | Pan | WASD / arrow keys, or middle-drag |
-| Rotate | Q / E, or Shift + middle-drag |
+| Rotate | Q / E, or right-drag |
+| Tilt | Page Up / Page Down, or right-drag up and down |
 | Zoom (tilts toward eye level when close) | Mouse wheel |
-| Pause / speeds | Space / 1 to 5 |
+| Pause / speeds | Space / 1 to 4 |
 | Select and inspect | Left-click |
 | Direct order (costs the settler mood) | Right-click with a settler selected |
 | Follow selected settler | F |

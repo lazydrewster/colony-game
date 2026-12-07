@@ -45,6 +45,26 @@ var crop_buttons := {}
 var research_box: VBoxContainer
 var research_key := ""
 var build_items: Array = []
+var research_tracker: Button
+var guide_label: RichTextLabel
+var guide_step := 0
+var guide_hidden := false
+var guide_box: VBoxContainer
+var guide_buttons: HBoxContainer
+var seen_tabs := {}
+
+const GUIDE := [
+	["Look around", "Pan with WASD, zoom with the wheel, turn with Q and E (or right-drag), tilt with right-drag up and down or Page Up/Down. Click anyone to see what they're doing and why."],
+	["Shelter first", "Open Build, then Housing, and place a tent or two near the stockpile. Hold Shift to place several. The doors face you; R turns them."],
+	["A fire pit", "Build, Food, Fire pit. The fire keeps people warm at night and is where raw food gets cooked into meals."],
+	["Mark trees to chop", "Open Zones, pick Chop trees and drag over trees near camp. Woodcutters only fell trees you've marked."],
+	["Food from the wild", "Zones: Pick berries over bushes, and paint a Hunting ground on a herd. Hunters stop when the herd gets small."],
+	["Lay out a field", "Build, Food, Field. Choose a crop, then press and drag to size it. Check the soil map first: green is good ground."],
+	["Firewood", "Build, Industry, Woodshed. Logs are split into firewood at its chopping block; set how much to keep in Zones."],
+	["Start research", "Build, Industry, Study, then open the Research tab and pick a tech. The tracker at the top right blinks when it's time to choose again."],
+	["Who does what", "Open People to give anyone a main job, or press P to fine-tune priorities. Anyone can do anything; skill sets the pace."],
+	["Ready for winter", "Get the food and firewood totals above to their targets before the first frost. Cook raw food so it can be eaten, and build cabins before the cold."],
+]
 
 
 func _ready() -> void:
@@ -65,10 +85,14 @@ func _ready() -> void:
 	top.add_child(th)
 	top_label = _rich(false)
 	top_label.custom_minimum_size = Vector2(420, 26)
+	top_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	top_label.tooltip_text = "Click the temperature to switch between °C and °F."
+	top_label.meta_underlined = false
+	top_label.meta_clicked.connect(func(_m): Game.use_fahrenheit = not Game.use_fahrenheit)
 	th.add_child(top_label)
-	for k in ["food", "wood", "firewood", "furs", "tools"]:
+	for k in ["food", "raw", "wood", "firewood", "furs", "tools"]:
 		var icon := TextureRect.new()
-		icon.texture = Icons.get_icon(k, 32)
+		icon.texture = Icons.get_icon("meal" if k == "food" else ("meat" if k == "raw" else k), 32)
 		icon.custom_minimum_size = Vector2(24, 24)
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -86,7 +110,7 @@ func _ready() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	th.add_child(spacer)
-	var labels := ["II", "1x", "2x", "3x", "6x", "12x"]
+	var labels := ["II", "1x", "2x", "3x", "4x"]
 	for i in labels.size():
 		var b := Button.new()
 		b.text = labels[i]
@@ -111,6 +135,37 @@ func _ready() -> void:
 	objectives_label = _rich(true)
 	objectives_label.custom_minimum_size = Vector2(320, 0)
 	gv.add_child(objectives_label)
+	guide_box = VBoxContainer.new()
+	gv.add_child(guide_box)
+	guide_box.add_child(HSeparator.new())
+	guide_label = _rich(true)
+	guide_label.custom_minimum_size = Vector2(320, 0)
+	guide_box.add_child(guide_label)
+	var gb := HBoxContainer.new()
+	guide_box.add_child(gb)
+	guide_buttons = gb
+	var gnext := Button.new()
+	gnext.text = "Next tip"
+	gnext.pressed.connect(func(): guide_step = mini(guide_step + 1, GUIDE.size() - 1))
+	gb.add_child(gnext)
+	var ghide := Button.new()
+	ghide.text = "Hide guide"
+	ghide.pressed.connect(func(): guide_hidden = true; guide_box.visible = false)
+	gb.add_child(ghide)
+
+	# research tracker, under the time controls
+	research_tracker = Button.new()
+	research_tracker.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	research_tracker.offset_left = -330
+	research_tracker.offset_right = -10
+	research_tracker.offset_top = 60
+	research_tracker.offset_bottom = 92
+	research_tracker.icon = Icons.get_icon("research", 32)
+	research_tracker.add_theme_constant_override("icon_max_width", 20)
+	research_tracker.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	research_tracker.clip_text = true
+	research_tracker.pressed.connect(func(): _open_tab("Research"))
+	root.add_child(research_tracker)
 
 	_build_dock(root)
 
@@ -119,7 +174,7 @@ func _ready() -> void:
 	inspector.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	inspector.offset_left = -400
 	inspector.offset_right = -10
-	inspector.offset_top = 58
+	inspector.offset_top = 98
 	inspector.visible = false
 	root.add_child(inspector)
 	var iv := VBoxContainer.new()
@@ -194,10 +249,13 @@ func _process(delta: float) -> void:
 	refresh = 0.0
 	var temp := Game.temperature()
 	var night := " · Night" if Game.is_night() else ""
-	top_label.text = "[b]%s[/b] · %s%s · %d°C" % [Game.date_string(), Game.clock_string(), night, roundi(temp)]
+	top_label.text = "[b]%s[/b] · %s%s · [url=temp]%s[/url]" % [Game.date_string(), Game.clock_string(), night, Game.temp_text(temp)]
 	for k in stock_labels:
 		stock_labels[k].text = str(Game.stock.get(k, 0))
-	stock_labels["food"].tooltip_text = "Food: %s\nCooked meals go further and cheer people up." % Game.food_breakdown()
+	stock_labels["food"].text = str(Game.ready_food())
+	stock_labels["raw"].text = str(Game.raw_food())
+	stock_labels["food"].tooltip_text = "Ready to eat: %d\nMeals, stew, berries, cabbage, eggs, milk, fruit and ship's stores.\nAll food: %s" % [Game.ready_food(), Game.food_breakdown()]
+	stock_labels["raw"].tooltip_text = "Raw food: %d\nMeat, fish, grain, potatoes and beans must be cooked first (fire pit or kitchen).\nPeople only eat it raw when starving, and it can make them sick." % Game.raw_food()
 	stock_labels["wood"].tooltip_text = "Logs: for building. Split at a woodshed's chopping block to make firewood."
 	stock_labels["tools"].tooltip_text = "Tools: axes, saws, hoes and hammers. Each settler carries a set; it wears out with work. Without tools, work goes about a third slower. The workshop keeps %d spare." % Game.tools_target
 	stock_labels["firewood"].tooltip_text = "Firewood: split logs that burn in fires and for cooking. Keeping %d split (Zones tab)." % Game.firewood_target
@@ -217,10 +275,55 @@ func _process(delta: float) -> void:
 	var o: Dictionary = world.objectives
 	objectives_label.text = "[color=#5a4630]%s Put up tents\n%s Build a fire pit\n%s Mark trees to chop\n%s Plant and harvest a field\n%s Build a log cabin[/color]" % [
 		_check(o.has("tent")), _check(o.has("fire")), _check(o.has("chop")), _check(o.has("harvest")), _check(o.has("cabin"))]
+	_update_guide()
+	_update_tracker()
 	if inspector.visible:
 		show_inspector(world.selected)
 	if prio_panel.visible:
 		_refresh_priorities()
+
+
+func _guide_done(i: int) -> bool:
+	var has := func(k): return world.structures.any(func(s): return s.kind == k)
+	match i:
+		0: return Game.day > 1 or Game.time_of_day > 9.0
+		1: return has.call("tent")
+		2: return has.call("fire")
+		3: return world.trees.any(func(t): return t.marked)
+		4: return world.bushes.any(func(b): return b.marked) or world.hunt_zones.size() > 0
+		5: return has.call("field")
+		6: return has.call("woodshed")
+		7: return has.call("study") and Game.research["current"] != ""
+		8: return seen_tabs.has("People")
+	return false
+
+
+func _update_guide() -> void:
+	if guide_hidden:
+		return
+	while guide_step < GUIDE.size() - 1 and _guide_done(guide_step):
+		guide_step += 1
+	var g: Array = GUIDE[guide_step]
+	# the open build or zones panel would cover the buttons, so tuck them away meanwhile
+	guide_buttons.visible = not dock_pages.values().any(func(pg): return pg.visible)
+	guide_label.text = "[b]Getting started %d/%d: %s[/b]\n[color=#5a4630]%s[/color]" % [guide_step + 1, GUIDE.size(), g[0], g[1]]
+
+
+func _update_tracker() -> void:
+	var cur: String = Game.research["current"]
+	if world.has_built("study") == 0 and Game.research["done"].is_empty():
+		research_tracker.text = "Research: build a study to begin"
+		research_tracker.modulate = Color(1, 1, 1, 0.8)
+		return
+	if cur == "":
+		var any := Game.TECHS.keys().any(func(id): return Game.tech_available(id))
+		research_tracker.text = "Research done! Click to choose the next" if any else "Everything researched for now"
+		var blink := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 160.0)
+		research_tracker.modulate = Color(1, 0.75 + 0.25 * blink, 0.5 + 0.5 * blink) if any else Color.WHITE
+		return
+	var t: Dictionary = Game.TECHS[cur]
+	research_tracker.text = "Researching %s: %d%%" % [t["name"], int(Game.research["progress"].get(cur, 0.0) / t["cost"] * 100)]
+	research_tracker.modulate = Color.WHITE
 
 
 func _check(b: bool) -> String:
@@ -290,7 +393,7 @@ func _settler_text(s: Node) -> String:
 	t += "\nFood   %s\nRest    %s\n" % [_bar(s.food), _bar(s.rest)]
 	var w: Dictionary = s.warmth_breakdown()
 	var cold: bool = w["temp"] < 6.0
-	t += "Warmth %s  [color=%s]%s (feels %d°C)[/color]\n" % [_bar(clampf((w["temp"] + 5.0) / 25.0, 0, 1)), "#a02010" if cold else "#2f6b20", "Cold" if cold else "Warm enough", roundi(w["temp"])]
+	t += "Warmth %s  [color=%s]%s (feels %s)[/color]\n" % [_bar(clampf((w["temp"] + 5.0) / 25.0, 0, 1)), "#a02010" if cold else "#2f6b20", "Cold" if cold else "Warm enough", Game.temp_text(w["temp"])]
 	t += "[color=#6a5640]   why: %s[/color]\n" % ", ".join(w["parts"])
 	t += "\n[b]Mood %d[/b]\n" % s.mood()
 	for r in s.mood_reasons():
@@ -481,8 +584,8 @@ func _build_help(root: Control) -> void:
 	r.text = """[font_size=20][b]Landfall[/b][/font_size]
 Your settlers have rowed the supplies ashore. Get them through their first nights and ready for winter.
 
-[b]Camera[/b]  WASD or arrows to pan · mouse wheel to zoom · Q and E to rotate · middle-drag to pan (Shift+middle-drag rotates) · F follows the selected settler
-[b]Time[/b]  Space pauses · 1 to 5 set the speed
+[b]Camera[/b]  WASD or arrows to pan · mouse wheel to zoom · Q and E to rotate a full circle · Page Up/Down or right-drag to tilt and orbit · middle-drag to pan · F follows the selected settler. Buildings between you and what you're looking at turn see-through
+[b]Time[/b]  Space pauses · 1 to 4 set the speed
 [b]Select[/b]  Left-click a settler or object to see what it is doing and why
 [b]Orders[/b]  With a settler selected, right-click a tree, deer, crate, blueprint or the ground. Direct orders cost them a little mood.
 [b]Build[/b]  Open Build at the bottom left, pick a building, click to place (Shift for several, R to rotate). Red means it can't go there.
@@ -546,14 +649,42 @@ func _build_dock(root: Control) -> void:
 	# Build
 	var bp: VBoxContainer = dock_pages["Build"]
 	bp.add_child(_heading("Buildings (click, then place; Shift places several; R rotates)"))
-	var grid := GridContainer.new()
-	grid.columns = 2
-	bp.add_child(grid)
-	var items := [["tent", "Tent"], ["fire", "Fire pit"], ["cabin", "Log cabin"], ["field", "Field"],
-		["woodshed", "Woodshed"], ["well", "Well"], ["study", "Study"], ["workshop", "Workshop"],
-		["warehouse", "Warehouse"], ["rack", "Drying rack"], ["dock", "Fishing dock"], ["post", "Trading post"],
-		["hall", "Mess hall"], ["church", "Church"], ["cemetery", "Cemetery"]]
+	var cat_row := HBoxContainer.new()
+	bp.add_child(cat_row)
+	var cats := {
+		"Food": [["field", "Field"], ["berryfield", "Berry field"], ["orchard", "Orchard"], ["fire", "Fire pit"],
+			["kitchen", "Kitchen"], ["rack", "Drying rack"], ["dock", "Fishing dock"], ["snares", "Snare line"],
+			["coop", "Chicken coop"], ["goatpen", "Goat pen"]],
+		"Housing": [["tent", "Tent"], ["cabin", "Log cabin"]],
+		"Industry": [["woodshed", "Woodshed"], ["workshop", "Workshop"], ["study", "Study"], ["forester", "Forester's lodge"]],
+		"Community": [["hall", "Mess hall"], ["church", "Church"], ["cemetery", "Cemetery"]],
+		"Infrastructure": [["well", "Well"], ["warehouse", "Warehouse"], ["post", "Trading post"]],
+	}
+	var grids := {}
+	var cat_buttons := {}
+	for cat in cats:
+		var cb := Button.new()
+		cb.text = cat
+		cb.toggle_mode = true
+		cat_row.add_child(cb)
+		cat_buttons[cat] = cb
+		var g := GridContainer.new()
+		g.columns = 2
+		g.visible = cat == "Food"
+		bp.add_child(g)
+		grids[cat] = g
+	for cat in cats:
+		cat_buttons[cat].button_pressed = cat == "Food"
+		cat_buttons[cat].pressed.connect(func():
+			for c2 in cats:
+				grids[c2].visible = c2 == cat
+				cat_buttons[c2].set_pressed_no_signal(c2 == cat))
+	var items := []
+	for cat in cats:
+		for it in cats[cat]:
+			items.append(it + [cat])
 	for it in items:
+		var grid: GridContainer = grids[it[2]]
 		var key: String = it[0]
 		var c: Dictionary = world.COSTS[key]
 		var b := Button.new()
@@ -584,6 +715,12 @@ func _build_dock(root: Control) -> void:
 		cb.pressed.connect(func(): _pick_crop(c))
 		crop_row.add_child(cb)
 		crop_buttons[c] = cb
+	var fh := Label.new()
+	fh.text = "Fields: press and drag on the map to make a field any size (4 to 24 m a side)."
+	fh.add_theme_color_override("font_color", INK.lightened(0.25))
+	fh.autowrap_mode = TextServer.AUTOWRAP_WORD
+	fh.custom_minimum_size = Vector2(480, 0)
+	bp.add_child(fh)
 	var up := Label.new()
 	up.text = "Upgrades: click a tent or cabin and use the button in its panel."
 	up.add_theme_color_override("font_color", INK.lightened(0.25))
@@ -637,6 +774,36 @@ func _build_dock(root: Control) -> void:
 	hls.value = Game.hunt_limit
 	hls.value_changed.connect(func(v): Game.hunt_limit = int(v))
 	hl.add_child(hls)
+	var fl := HBoxContainer.new()
+	zp.add_child(fl)
+	var fll := Label.new()
+	fll.text = "Fish and forage the woods until food reaches:"
+	fll.add_theme_color_override("font_color", INK)
+	fl.add_child(fll)
+	var fls := SpinBox.new()
+	fls.min_value = 0
+	fls.max_value = 600
+	fls.step = 10
+	fls.value = Game.fish_until
+	fls.value_changed.connect(func(v): Game.fish_until = int(v))
+	fl.add_child(fls)
+	var rl := HBoxContainer.new()
+	zp.add_child(rl)
+	var rll := Label.new()
+	rll.text = "Replant and forester plant:"
+	rll.add_theme_color_override("font_color", INK)
+	rl.add_child(rll)
+	var ro := OptionButton.new()
+	for sp in ["Mixed (pine and oak)", "Pine", "Oak", "Birch (needs Forestry)"]:
+		ro.add_item(sp)
+	ro.item_selected.connect(func(i):
+		var spc: String = ["", "pine", "oak", "birch"][i]
+		if spc == "birch" and not Game.tech_done("forestry"):
+			Game.post("Birch needs the Forestry research first.", "warn")
+			ro.select(0)
+			spc = ""
+		world.replant_species = spc)
+	rl.add_child(ro)
 	soil_button = Button.new()
 	soil_button.text = "Show soil fertility"
 	soil_button.toggle_mode = true
@@ -800,6 +967,7 @@ func _heading(t: String) -> Label:
 
 
 func _open_tab(name: String) -> void:
+	seen_tabs[name] = true
 	var was: bool = dock_pages[name].visible
 	for k in dock_pages:
 		dock_pages[k].visible = false

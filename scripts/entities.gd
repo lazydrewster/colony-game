@@ -24,18 +24,27 @@ class TreeObj extends WorldObj:
 	var growth := 1.0          # saplings grow from 0 to 1
 	var planned := false       # a replanting spot nobody has planted yet
 	var pine := true
+	var species := ""          # pine, oak or birch
 	var base_scale := 1.0
 	var marker: Node3D
 	var body: MeshInstance3D
 	var stake: MeshInstance3D
 
-	func setup(rng: RandomNumberGenerator, is_pine: bool) -> void:
+	const SPECIES := {
+		"pine": {"name": "Pine", "logs": 3, "grow_days": 10.0},
+		"oak": {"name": "Oak", "logs": 4, "grow_days": 14.0},
+		"birch": {"name": "Birch", "logs": 2, "grow_days": 5.0},
+	}
+
+	func setup(rng: RandomNumberGenerator, is_pine: bool, sp: String = "") -> void:
 		kind = "tree"
 		pine = is_pine
-		label = "Pine tree" if pine else "Oak tree"
+		species = sp if sp != "" else ("pine" if is_pine else "oak")
+		pine = species == "pine"
+		label = "%s tree" % SPECIES[species]["name"]
 		base_scale = rng.randf_range(0.8, 1.3)
 		body = MeshInstance3D.new()
-		body.mesh = M.tree_mesh(pine, rng.randi() % 6)
+		body.mesh = M.birch_mesh(rng.randi() % 6) if species == "birch" else M.tree_mesh(pine, rng.randi() % 6)
 		body.visibility_range_end = 280.0
 		add_child(body)
 		rotation.y = rng.randf() * TAU
@@ -71,15 +80,15 @@ class TreeObj extends WorldObj:
 		if stake:
 			stake.queue_free()
 			stake = null
-		label = "Young pine" if pine else "Young oak"
+		label = "Young %s" % SPECIES[species]["name"].to_lower()
 		set_growth(growth)
 
 	func set_growth(g: float) -> void:
 		growth = clampf(g, 0.0, 1.0)
 		scale = Vector3.ONE * base_scale * (0.2 + 0.8 * growth)
-		logs = maxi(1, int(round(3.0 * growth)))
+		logs = maxi(1, int(round(float(SPECIES[species]["logs"]) * growth)))
 		if growth >= 1.0 and label.begins_with("Young"):
-			label = "Pine tree" if pine else "Oak tree"
+			label = "%s tree" % SPECIES[species]["name"]
 
 	func grown() -> bool:
 		return growth >= 1.0 and not planned
@@ -304,6 +313,11 @@ class StructureObj extends WorldObj:
 	var light: OmniLight3D
 	var flames: Array = []
 	var smoke: CPUParticles3D
+	var chimney_tops: Array = []      # where chimney smoke rises
+	var chimney_smoke: Array = []
+	var house_fuel := 0.0             # hours of firewood in the stove
+	var stair_depth := 0.0
+	var dismantle_icon: Sprite3D
 	# field
 	var growth := 0.0
 	var sown := false
@@ -316,6 +330,10 @@ class StructureObj extends WorldObj:
 	# upgrades: the new building goes up around the old one, which stays in use until it's done
 	var upgrade_of: Node = null
 	var next_crop := ""          # fields: what to sow after this harvest
+	var goods := 0               # eggs, milk, rabbits, berries or fruit waiting to be collected
+	var goods_kind := ""
+	var age := 0.0               # days since finished (orchards take time to bear)
+	var goods_parts: Array = []
 	var dismantle := false       # marked to be taken down for half its wood
 	var dismantle_progress := 0.0
 	var glow: Node3D            # lit windows when people are home at night
@@ -410,6 +428,53 @@ class StructureObj extends WorldObj:
 				wood_needed = 6
 				footprint = Vector2(6.0, 6.0)
 				_build_cemetery()
+			"kitchen":
+				label = "Kitchen"
+				work_needed = 10.0
+				wood_needed = 20
+				footprint = Vector2(4.4, 4.6)
+				_build_kitchen()
+			"coop":
+				label = "Chicken coop"
+				work_needed = 5.0
+				wood_needed = 10
+				footprint = Vector2(4.4, 4.0)
+				goods_kind = "eggs"
+				_build_coop()
+			"goatpen":
+				label = "Goat pen"
+				work_needed = 6.0
+				wood_needed = 14
+				footprint = Vector2(7.0, 6.0)
+				goods_kind = "milk"
+				_build_goatpen()
+			"snares":
+				label = "Snare line"
+				work_needed = 1.5
+				wood_needed = 2
+				footprint = Vector2(3.0, 3.0)
+				goods_kind = "rabbit"
+				_build_snares()
+			"berryfield":
+				label = "Berry field"
+				work_needed = 6.0
+				wood_needed = 0
+				footprint = Vector2(8.0, 6.0)
+				goods_kind = "berries"
+				_build_berryfield()
+			"orchard":
+				label = "Orchard"
+				work_needed = 8.0
+				wood_needed = 4
+				footprint = Vector2(10.0, 10.0)
+				goods_kind = "fruit"
+				_build_orchard()
+			"forester":
+				label = "Forester's lodge"
+				work_needed = 6.0
+				wood_needed = 12
+				footprint = Vector2(3.6, 3.4)
+				_build_forester()
 			"post":
 				label = "Trading post"
 				work_needed = 10.0
@@ -560,6 +625,7 @@ class StructureObj extends WorldObj:
 				_p(M.box(Vector3(0.05, 0.03, d + 0.8)), Color(0.28, 0.21, 0.15), Vector3(sx * half * f, top + rise * (1.0 - f) + 0.14, 0))
 		_p(M.cyl(0.08, 0.08, d + 0.9, 6), LOG_DARK, Vector3(0, top + rise + 0.08, 0), Vector3(PI / 2, 0, 0))
 		if chimney:
+			chimney_tops.append(Vector3(w * 0.5 + 0.2, 4.4, -d * 0.25))
 			for i in 9:
 				var y := 0.3 + i * 0.45
 				_p(M.box(Vector3(0.7, 0.45, 0.7)), STONE.lightened(0.06 * float(i % 3)) if i % 2 == 0 else STONE.darkened(0.05), Vector3(w * 0.5 + 0.2, y, -d * 0.25))
@@ -707,6 +773,8 @@ class StructureObj extends WorldObj:
 		for k in 2:
 			_p(M.cyl(0.25, 0.25, 0.6, 9), Color(0.48, 0.34, 0.2), Vector3(0.6 + k * 0.4, 1.08, -2.0 + k * 0.5))
 		_p(M.cyl(0.25, 0.2, 0.3, 8), Color(0.65, 0.55, 0.35), Vector3(-0.6, 0.93, 3.6))
+		goods_kind = "fish"
+		_add_goods_spot(Vector3(-0.6, 1.0, 3.6), Color(0.6, 0.66, 0.72), 0.1, 0.18)
 
 	func _build_hall() -> void:
 		## A long log hall with a wide door and two chimneys: everyone eats together here.
@@ -715,6 +783,7 @@ class StructureObj extends WorldObj:
 		_window(Vector3(2.2, 1.3, 4.26), 0.8, 0.6, 1)
 		for i in 9:
 			_p(M.box(Vector3(0.7, 0.45, 0.7)), STONE.darkened(0.05 * float(i % 2)), Vector3(-3.4, 0.3 + i * 0.45, 2.0))
+		chimney_tops.append(Vector3(-3.4, 4.4, 2.0))
 		# a bench by the door and a bell on a post to call people in
 		_p(M.box(Vector3(1.6, 0.08, 0.35)), LOG, Vector3(-2.2, 0.45, 4.9))
 		for sx in [-0.7, 0.7]:
@@ -806,6 +875,141 @@ class StructureObj extends WorldObj:
 		_p(M.box(Vector3(0.04, 0.7, 1.1)), Color(0.15, 0.3, 0.55), Vector3(2.9, 5.55, -1.0))
 		_p(M.box(Vector3(0.045, 0.2, 1.1)), Color(0.85, 0.8, 0.7), Vector3(2.9, 5.55, -1.0))
 
+	func _build_kitchen() -> void:
+		## A squat log kitchen with a big stone chimney, a woodpile and a water barrel.
+		_build_log_house(4.2, 4.4, 6, true, false)
+		for i in 4:
+			_p(M.box(Vector3(0.9, 0.5, 0.9)), STONE.darkened(0.04 * float(i % 2)), Vector3(-2.4, 4.0 + i * 0.5, 0.6))
+		chimney_tops.append(Vector3(-2.4, 6.0, 0.6))
+		for i in 3:
+			for j in 4:
+				_p(M.cyl(0.08, 0.08, 0.5, 6), LOG.lightened(0.15), Vector3(1.0 + j * 0.18, 0.1 + i * 0.16, 2.6), Vector3(PI / 2, 0, 0))
+		_p(M.cyl(0.3, 0.3, 0.7, 10), Color(0.45, 0.32, 0.2), Vector3(-1.5, 0.35, 2.6))
+		_p(M.cyl(0.27, 0.27, 0.02, 10), Color(0.3, 0.42, 0.5), Vector3(-1.5, 0.7, 2.6))
+
+	func _build_coop() -> void:
+		## A little raised hen house with a ramp, a fenced run and hens.
+		var plank := Color(0.55, 0.4, 0.26)
+		for p in [Vector2(-0.8, -1.4), Vector2(0.8, -1.4), Vector2(-0.8, -0.2), Vector2(0.8, -0.2)]:
+			_p(M.box(Vector3(0.1, 0.5, 0.1)), LOG_DARK, Vector3(p.x, 0.25, p.y))
+		_p(M.box(Vector3(1.8, 1.0, 1.4)), plank, Vector3(0, 1.0, -0.8))
+		_p(M.prism(2.0, 0.6, 1.6), Color(0.38, 0.28, 0.2), Vector3(0, 1.8, -0.8))
+		_p(M.box(Vector3(0.3, 0.35, 0.05)), Color(0.15, 0.1, 0.08), Vector3(0.4, 0.75, -0.08))
+		_p(M.box(Vector3(0.35, 0.04, 1.0)), plank, Vector3(0.4, 0.3, 0.35), Vector3(-0.55, 0, 0))
+		var pale := Color(0.62, 0.5, 0.34)
+		for k in 9:
+			_p(M.box(Vector3(0.06, 0.6, 0.06)), pale, Vector3(-2.1 + k * 0.52, 0.3, 1.9))
+		for sx in [-2.1, 2.1]:
+			for k in 5:
+				_p(M.box(Vector3(0.06, 0.6, 0.06)), pale, Vector3(sx, 0.3, -1.9 + k * 0.95))
+		for y in [0.2, 0.5]:
+			_p(M.box(Vector3(4.2, 0.04, 0.03)), pale, Vector3(0, y, 1.9))
+			for sx in [-2.1, 2.1]:
+				_p(M.box(Vector3(0.03, 0.04, 3.8)), pale, Vector3(sx, y, 0))
+		for k in 5:
+			var hen := Vector3(-1.4 + k * 0.7, 0, 0.6 + float(k % 2) * 0.6)
+			var c: Color = [Color(0.85, 0.82, 0.75), Color(0.55, 0.32, 0.18), Color(0.2, 0.18, 0.16)][k % 3]
+			_p(M.sphere(0.16, 7), c, hen + Vector3(0, 0.18, 0), Vector3.ZERO, Vector3(1.0, 0.8, 1.3))
+			_p(M.sphere(0.08, 6), c, hen + Vector3(0, 0.32, 0.16))
+			_p(M.box(Vector3(0.04, 0.05, 0.04)), Color(0.8, 0.15, 0.1), hen + Vector3(0, 0.41, 0.16))
+		_add_goods_spot(Vector3(-0.6, 0.55, -0.05), Color(0.95, 0.9, 0.8), 0.07)
+
+	func _build_goatpen() -> void:
+		## A rail-fenced pen with a lean-to shelter, a hay rack and a few goats.
+		var rail := Color(0.48, 0.35, 0.22)
+		for side in 4:
+			for k in 8:
+				var t := -3.3 + k * 0.94
+				if side == 0 and absf(t) < 0.6:
+					continue
+				var p := Vector3(t, 0.5, 2.9) if side == 0 else (Vector3(t, 0.5, -2.9) if side == 1 else Vector3(3.4 * (1 if side == 2 else -1), 0.5, t * 0.85))
+				_p(M.cyl(0.06, 0.07, 1.0, 5), LOG_DARK, p)
+		for y in [0.45, 0.85]:
+			for sz in [-2.9, 2.9]:
+				_p(M.cyl(0.04, 0.04, 6.8, 5), rail, Vector3(0, y, sz), Vector3(0, 0, PI / 2))
+			for sx in [-3.4, 3.4]:
+				_p(M.cyl(0.04, 0.04, 5.8, 5), rail, Vector3(sx, y, 0), Vector3(PI / 2, 0, 0))
+		for sx in [-2.8, -0.6]:
+			_p(M.cyl(0.07, 0.07, 1.8, 6), LOG_DARK, Vector3(sx, 0.9, -1.5))
+		_p(M.box(Vector3(2.6, 0.08, 2.0)), Color(0.38, 0.28, 0.2), Vector3(-1.7, 1.75, -2.2), Vector3(-0.25, 0, 0))
+		_p(M.box(Vector3(1.0, 0.6, 0.5)), Color(0.8, 0.7, 0.35), Vector3(-1.7, 0.45, -2.5))
+		for k in 3:
+			var g := Vector3(0.6 + k * 0.9, 0, -0.3 + float(k % 2) * 1.2)
+			var c: Color = [Color(0.85, 0.82, 0.75), Color(0.4, 0.3, 0.22), Color(0.6, 0.55, 0.48)][k]
+			_p(M.box(Vector3(0.35, 0.35, 0.75)), c, g + Vector3(0, 0.55, 0))
+			_p(M.box(Vector3(0.22, 0.25, 0.3)), c, g + Vector3(0, 0.8, 0.45))
+			for lx in [-0.12, 0.12]:
+				for lz in [-0.28, 0.28]:
+					_p(M.box(Vector3(0.06, 0.38, 0.06)), c.darkened(0.3), g + Vector3(lx, 0.19, lz))
+			_p(M.prism(0.06, 0.15, 0.04), Color(0.3, 0.25, 0.2), g + Vector3(0.05, 1.0, 0.4))
+		_add_goods_spot(Vector3(1.8, 0.2, 2.2), Color(0.9, 0.88, 0.82), 0.09)
+
+	func _build_snares() -> void:
+		## A line of wire snares on stakes, with a marker post and a red rag.
+		for k in 4:
+			var p := Vector3(-1.2 + k * 0.8, 0, -1.0 + float(k % 2) * 1.6)
+			_p(M.cyl(0.025, 0.025, 0.5, 4), LOG_DARK, p + Vector3(0, 0.25, 0))
+			_p(M.cyl(0.12, 0.12, 0.015, 10), Color(0.6, 0.6, 0.62), p + Vector3(0.12, 0.12, 0), Vector3(PI / 2, 0, 0))
+		_p(M.cyl(0.05, 0.05, 1.4, 5), LOG_DARK, Vector3(1.3, 0.7, 1.2))
+		_p(M.box(Vector3(0.3, 0.2, 0.02)), Color(0.75, 0.15, 0.1), Vector3(1.45, 1.3, 1.2))
+		_add_goods_spot(Vector3(0, 0.12, 0.2), Color(0.55, 0.45, 0.35), 0.13)
+
+	func _build_berryfield() -> void:
+		## Rows of planted berry bushes along low stakes and string.
+		for row in 3:
+			var z := -2.0 + row * 2.0
+			_p(M.box(Vector3(7.4, 0.1, 0.9)), Color(0.36, 0.26, 0.18), Vector3(0, 0.05, z))
+			for k in 7:
+				var b := _p(M.sphere(0.45, 7), Color(0.22, 0.38, 0.18).lightened(0.05 * float(k % 3)), Vector3(-3.0 + k * 1.0, 0.4, z), Vector3.ZERO, Vector3(1.0, 0.8, 1.0))
+				b.set_meta("bush", true)
+		_add_goods_spot(Vector3(0, 0.6, 0), Color(0.7, 0.12, 0.25), 0.08, 3.4)
+
+	func _build_orchard() -> void:
+		## A square of young fruit trees in grass, with a ladder and a basket.
+		for i in 3:
+			for j in 3:
+				var p := Vector3(-3.3 + i * 3.3, 0, -3.3 + j * 3.3)
+				_p(M.cyl(0.08, 0.12, 1.4, 6), Color(0.38, 0.27, 0.18), p + Vector3(0, 0.7, 0))
+				var crown := _p(M.sphere(1.0, 8), Color(0.26, 0.45, 0.2), p + Vector3(0, 1.9, 0), Vector3.ZERO, Vector3(1.1, 0.85, 1.1))
+				crown.set_meta("crown", true)
+		_p(M.box(Vector3(0.06, 2.0, 0.06)), LOG, Vector3(0.8, 1.0, 3.3), Vector3(0, 0, 0.2))
+		_p(M.box(Vector3(0.06, 2.0, 0.06)), LOG, Vector3(1.2, 1.0, 3.3), Vector3(0, 0, 0.2))
+		_add_goods_spot(Vector3(0, 1.9, 0), Color(0.85, 0.2, 0.15), 0.1, 4.0)
+
+	func _build_forester() -> void:
+		## A small log lodge with a sapling nursery bed and a spade.
+		_build_log_house(3.4, 3.2, 6, false, false)
+		_p(M.box(Vector3(2.4, 0.15, 1.0)), Color(0.32, 0.23, 0.16), Vector3(0, 0.08, 2.6))
+		for k in 6:
+			_p(M.cyl(0.0, 0.18, 0.45, 6), Color(0.2, 0.42, 0.22), Vector3(-1.0 + k * 0.4, 0.38, 2.6))
+		_p(M.cyl(0.02, 0.02, 1.1, 4), Color(0.55, 0.4, 0.25), Vector3(1.5, 0.55, 2.2), Vector3(0, 0, 0.2))
+		_p(M.box(Vector3(0.2, 0.28, 0.03)), Color(0.5, 0.5, 0.55), Vector3(1.55, 0.1, 2.2))
+
+	func _add_goods_spot(at: Vector3, c: Color, r: float, spread: float = 0.35) -> void:
+		## Small things (eggs, fruit, rabbits...) that appear as goods pile up, so you can see them.
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash(kind)
+		for k in 12:
+			var off := Vector3(rng.randf_range(-spread, spread), rng.randf_range(0.0, 0.15) if spread > 1.0 else 0.0, rng.randf_range(-spread, spread))
+			var m := M.part(M.sphere(r, 6), c, at + off, self)
+			m.visible = false
+			goods_parts.append(m)
+
+	var see_through := false
+
+	func set_see_through(on: bool) -> void:
+		## Fade a building that stands between the camera and what you're looking at.
+		if on == see_through or not built:
+			return
+		see_through = on
+		for p in built_parts:
+			p.transparency = 0.72 if on else 0.0
+			p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+	func update_goods() -> void:
+		for i in goods_parts.size():
+			goods_parts[i].visible = built and i < goods
+
 	func _build_workbench() -> void:
 		## A sturdy bench under a lean-to roof: a vice, saw, hammer, a notebook and a candle.
 		var top := Color(0.62, 0.46, 0.28)
@@ -882,6 +1086,7 @@ class StructureObj extends WorldObj:
 		_p(M.box(Vector3(0.25, 0.25, d + 1.1)), frame, Vector3(0, top + rise + 0.1, 0))
 		for i in 12:
 			_p(M.box(Vector3(0.9, 0.5, 0.9)), STONE.lightened(0.05 * float(i % 3)), Vector3(-w * 0.25, 0.25 + i * 0.5, -d * 0.2))
+		chimney_tops.append(Vector3(-w * 0.25, 6.2, -d * 0.2))
 
 	func _door(at: Vector3, w: float, h: float, double: bool) -> void:
 		## A plank door in a frame: boards, a Z brace, iron hinges and a handle, and a step.
@@ -947,9 +1152,74 @@ class StructureObj extends WorldObj:
 			glow.add_child(l)
 		glow.visible = on
 
+	func add_stairs(rise: float) -> void:
+		## A building raised on its foundation gets plank steps from the door down to the ground.
+		if rise < 0.3:
+			return
+		var n := int(ceil(rise / 0.22))
+		var step_h := rise / n
+		var x := 0.6 if kind == "cabin" else 0.0
+		var z0 := footprint.y * 0.5 + 0.2
+		var wood := Color(0.47, 0.34, 0.22)
+		for i in n:
+			var top := -step_h * (i + 1) + step_h
+			_p(M.box(Vector3(1.1, 0.07, 0.32)), wood.lightened(0.04 * float(i % 2)), Vector3(x, top - 0.035, z0 + i * 0.3 + 0.16))
+			_p(M.box(Vector3(1.0, step_h, 0.05)), wood.darkened(0.15), Vector3(x, top - step_h * 0.5, z0 + i * 0.3 + 0.31))
+		var run := n * 0.3
+		for sx in [-0.58, 0.58]:
+			var stringer := _p(M.box(Vector3(0.06, 0.2, sqrt(run * run + rise * rise))), wood.darkened(0.25), Vector3(x + sx, -rise * 0.5, z0 + run * 0.5))
+			stringer.rotation.x = atan2(rise, run)
+			# a handrail
+			_p(M.cyl(0.03, 0.03, 0.9, 5), wood.darkened(0.25), Vector3(x + sx, -rise + 0.45, z0 + run))
+		stair_depth = run
+
+	func set_dismantle_marker(on: bool) -> void:
+		if on and dismantle_icon == null:
+			dismantle_icon = Sprite3D.new()
+			dismantle_icon.texture = Icons.get_icon("dismantle", 64)
+			dismantle_icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			dismantle_icon.pixel_size = 0.03
+			dismantle_icon.no_depth_test = true
+			dismantle_icon.render_priority = 2
+			dismantle_icon.position.y = 5.5 if kind in ["church", "hall", "house"] else 3.8
+			add_child(dismantle_icon)
+		if dismantle_icon:
+			dismantle_icon.visible = on
+
+	func update_chimneys(on: bool) -> void:
+		## Smoke from the chimney when the stove is lit on a cold day.
+		if chimney_smoke.is_empty() and on:
+			for c in chimney_tops:
+				var p := CPUParticles3D.new()
+				p.amount = 16
+				p.lifetime = 5.0
+				p.direction = Vector3(0, 1, 0)
+				p.spread = 10.0
+				p.initial_velocity_min = 0.7
+				p.initial_velocity_max = 1.1
+				p.gravity = Vector3(0.3, 0.12, 0.1)
+				p.scale_amount_min = 0.5
+				p.scale_amount_max = 0.9
+				var curve := Curve.new()
+				curve.add_point(Vector2(0, 0.35))
+				curve.add_point(Vector2(1, 1.6))
+				p.scale_amount_curve = curve
+				var sm := StandardMaterial3D.new()
+				sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				sm.albedo_color = Color(0.78, 0.76, 0.74, 0.2)
+				sm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+				p.mesh = M.sphere(0.5, 6)
+				p.material_override = sm
+				p.position = c
+				add_child(p)
+				chimney_smoke.append(p)
+		for p in chimney_smoke:
+			p.emitting = on
+
 	func door_point() -> Vector3:
-		## Where people go in and out: the middle of the front wall, just outside.
-		var local := Vector3(0, 0, footprint.y * 0.5 + 0.7)
+		## Where people go in and out: the middle of the front wall, just outside (past any steps).
+		var local := Vector3(0, 0, footprint.y * 0.5 + 0.7 + stair_depth)
 		if kind == "cabin":
 			local.x = 0.6
 		return global_transform * local
@@ -1072,7 +1342,7 @@ class StructureObj extends WorldObj:
 		brace.rotation.z = atan2(hw * 2.0, top)
 
 	func show_foundation(drop: float) -> void:
-		if kind in ["field", "fire", "wreck", "cemetery"]:
+		if kind in ["field", "fire", "wreck", "cemetery", "snares", "berryfield", "orchard"]:
 			return
 		if foundation == null:
 			foundation = MeshInstance3D.new()
@@ -1191,6 +1461,13 @@ class StructureObj extends WorldObj:
 		"hall": "Meals eaten together here lift everyone's mood more than eating alone at the store.",
 		"church": "Every fifth day everyone gathers for a service, which lifts their mood for days.",
 		"cemetery": "Where the dead are buried. Mourners grieve less when a friend is laid to rest properly.",
+		"kitchen": "Cooks twice as fast as a fire pit and makes hearty stew (more food, better mood). Burns firewood.",
+		"coop": "Hens lay eggs every day except in deep winter, when they need feeding. Farmers collect the eggs.",
+		"goatpen": "Goats give milk every day; in winter they eat raw food from the store. Farmers do the milking.",
+		"snares": "Catches rabbits while nobody watches. Best among trees, away from camp. Hunters check it.",
+		"berryfield": "Planted berry bushes that fruit through summer and early autumn. Farmers pick them.",
+		"orchard": "Apple and plum trees: they bear after about ten days, then fruit every autumn.",
+		"forester": "The forester plants saplings around the lodge and young trees here grow faster. Pick the kind in Zones.",
 		"post": "The Company ship puts in here. While she is in, trade furs and wood for tools and food.",
 		"stockpile": "Where everything is kept until there's a proper store for it.",
 	}
@@ -1205,8 +1482,10 @@ class StructureObj extends WorldObj:
 			var cn: String = Game.CROPS[crop]["name"]
 			var soil := "Soil fertility x%.1f%s" % [fertility + soil_bonus, " (+%.1f from beans)" % soil_bonus if soil_bonus > 0.0 else ""]
 			if not sown:
-				return "Field: %s (not sown)\n%s\nAny settler can sow it; skilled farmers are faster and grow more.\n%s · sown %d%%" % [cn, Game.CROPS[crop]["note"], soil, int(sow_progress / work_needed * 100)]
-			return "Field: %s\n%s · growth %d%%\n%s%s" % [cn, "Ripe, ready to harvest" if ripe else "Growing", int(growth * 100), soil, " (rich: watch for blight)" if fertility > 1.2 else ""]
+				var when := "Any settler can sow it; skilled farmers are faster and grow more." if Game.season_index() <= 1 else "Too late in the year to sow. It will be sown in spring."
+				return "Field: %s (not sown) · %dx%d m\n%s\n%s\n%s · sown %d%%" % [cn, int(footprint.x), int(footprint.y), Game.CROPS[crop]["note"], when, soil, int(sow_progress / work_needed * 100)]
+			var stage := "Ripe, ready to harvest" if ripe else ("Dormant: nothing grows in winter" if Game.season_index() == 3 else ("Growing slowly in the autumn chill" if Game.season_index() == 2 else "Growing"))
+			return "Field: %s · %dx%d m\n%s · growth %d%%\n%s%s" % [cn, int(footprint.x), int(footprint.y), stage, int(growth * 100), soil, " (rich: watch for blight)" if fertility > 1.2 else ""]
 		if not built:
 			s += " (blueprint)\n"
 			if wood_needed > 0:
@@ -1223,7 +1502,12 @@ class StructureObj extends WorldObj:
 			"study":
 				var cur: String = Game.research["current"]
 				return "Study\n%s\n%s" % [PURPOSE["study"], ("Researching: %s (%d%%)" % [Game.TECHS[cur]["name"], int(Game.research["progress"].get(cur, 0.0) / Game.TECHS[cur]["cost"] * 100)]) if cur != "" else "Nothing chosen to research."]
-			"warehouse", "rack", "well", "dock", "hall", "church", "cemetery", "post":
+			"coop", "goatpen", "snares", "berryfield", "orchard":
+				var note := ""
+				if kind == "orchard" and age < 10.0:
+					note = "\nYoung trees: first fruit in about %d days." % int(ceil(10.0 - age))
+				return "%s\n%s\nWaiting to be collected: %d %s%s" % [label, PURPOSE[kind], goods, Game.FOOD_NAMES.get(goods_kind, goods_kind), note]
+			"warehouse", "rack", "well", "dock", "hall", "church", "cemetery", "post", "kitchen", "forester":
 				return "%s\n%s" % [label, PURPOSE[kind]]
 		if PURPOSE.has(kind):
 			s += "\n" + PURPOSE[kind]

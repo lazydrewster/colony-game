@@ -204,6 +204,60 @@ static func _draw(img: Image, kind: String, s: float) -> void:
 			_line(img, Vector2(0.88, 0.94) * s, Vector2(0.88, 0.06) * s, s * 0.04, BARK_D)
 			_box(img, Vector2(0.6, 0.06) * s, Vector2(0.86, 0.22) * s, Color(0.15, 0.3, 0.55), o * 0.6)
 			_box(img, Vector2(0.6, 0.12) * s, Vector2(0.86, 0.16) * s, Color(0.85, 0.8, 0.7), 0.0)
+		"kitchen":
+			_house(img, s, 0.12, 0.88, 0.44, o, true, false)
+			_disc(img, Vector2(0.24, 0.86) * s, s * 0.11 + o, INK)
+			_disc(img, Vector2(0.24, 0.86) * s, s * 0.11, Color(0.3, 0.3, 0.32))
+			_box(img, Vector2(0.12, 0.8) * s, Vector2(0.36, 0.84) * s, Color(0.3, 0.3, 0.32), 0.0)
+		"coop":
+			_box(img, Vector2(0.14, 0.4) * s, Vector2(0.66, 0.72) * s, WOOD_D, o)
+			_poly(img, _scale([Vector2(0.4, 0.2), Vector2(0.72, 0.42), Vector2(0.08, 0.42)], s), ROOF, o)
+			_line(img, Vector2(0.2, 0.72) * s, Vector2(0.2, 0.9) * s, s * 0.04, BARK_D)
+			_line(img, Vector2(0.6, 0.72) * s, Vector2(0.6, 0.9) * s, s * 0.04, BARK_D)
+			# a hen and an egg
+			_disc(img, Vector2(0.78, 0.74) * s, s * 0.13 + o, INK)
+			_disc(img, Vector2(0.78, 0.74) * s, s * 0.13, Color(0.92, 0.88, 0.8))
+			_disc(img, Vector2(0.86, 0.6) * s, s * 0.07, Color(0.92, 0.88, 0.8))
+			_disc(img, Vector2(0.86, 0.52) * s, s * 0.035, Color(0.85, 0.15, 0.1))
+			_disc(img, Vector2(0.48, 0.86) * s, s * 0.06, Color(0.98, 0.95, 0.85))
+		"goatpen":
+			for k in 5:
+				_line(img, Vector2(0.08 + k * 0.21, 0.5) * s, Vector2(0.08 + k * 0.21, 0.92) * s, s * 0.05, BARK_D)
+			_line(img, Vector2(0.04, 0.6) * s, Vector2(0.96, 0.6) * s, s * 0.04, BARK)
+			_line(img, Vector2(0.04, 0.8) * s, Vector2(0.96, 0.8) * s, s * 0.04, BARK)
+			_box(img, Vector2(0.3, 0.3) * s, Vector2(0.7, 0.52) * s, Color(0.9, 0.88, 0.82), o)
+			_box(img, Vector2(0.66, 0.18) * s, Vector2(0.84, 0.36) * s, Color(0.9, 0.88, 0.82), o)
+			_line(img, Vector2(0.7, 0.18) * s, Vector2(0.64, 0.06) * s, s * 0.03, INK)
+		"snares":
+			_ring(img, Vector2(0.5, 0.6) * s, s * 0.26, s * 0.04, Color(0.6, 0.6, 0.62))
+			_line(img, Vector2(0.5, 0.34) * s, Vector2(0.5, 0.06) * s, s * 0.05, BARK_D)
+			_box(img, Vector2(0.5, 0.06) * s, Vector2(0.72, 0.18) * s, Color(0.75, 0.15, 0.1), o * 0.5)
+			_disc(img, Vector2(0.5, 0.66) * s, s * 0.12, Color(0.6, 0.5, 0.4))
+			_leaf(img, Vector2(0.46, 0.58) * s, Vector2(0.42, 0.42) * s, s * 0.04, Color(0.6, 0.5, 0.4), o * 0.5)
+		"berryfield":
+			for k in 3:
+				var c := Vector2(0.2 + k * 0.3, 0.62)
+				_disc(img, c * s, s * 0.15 + o, INK)
+				_disc(img, c * s, s * 0.15, GREEN.darkened(0.2))
+				for j in 3:
+					_disc(img, (c + Vector2(-0.06 + j * 0.06, -0.02 + (j % 2) * 0.06)) * s, s * 0.03, Color(0.75, 0.12, 0.25))
+			_line(img, Vector2(0.04, 0.86) * s, Vector2(0.96, 0.86) * s, s * 0.05, Color(0.45, 0.3, 0.17))
+		"orchard":
+			for c in [Vector2(0.28, 0.42), Vector2(0.72, 0.42)]:
+				_line(img, (c + Vector2(0, 0.1)) * s, (c + Vector2(0, 0.46)) * s, s * 0.06, BARK_D)
+				_disc(img, c * s, s * 0.2 + o, INK)
+				_disc(img, c * s, s * 0.2, GREEN)
+				_disc(img, (c + Vector2(-0.07, 0.04)) * s, s * 0.04, Color(0.85, 0.2, 0.15))
+				_disc(img, (c + Vector2(0.06, -0.05)) * s, s * 0.04, Color(0.85, 0.2, 0.15))
+		"forester":
+			_house(img, s, 0.3, 0.94, 0.48, o, false, false)
+			_line(img, Vector2(0.16, 0.92) * s, Vector2(0.16, 0.62) * s, s * 0.04, BARK_D)
+			_poly(img, _scale([Vector2(0.16, 0.2), Vector2(0.3, 0.66), Vector2(0.02, 0.66)], s), GREEN.darkened(0.2), o)
+		"dismantle":
+			_disc(img, Vector2(0.5, 0.5) * s, s * 0.44 + o, INK)
+			_disc(img, Vector2(0.5, 0.5) * s, s * 0.44, Color(0.85, 0.25, 0.15))
+			_line(img, Vector2(0.28, 0.78) * s, Vector2(0.66, 0.3) * s, s * 0.07, WOOD)
+			_poly(img, _scale([Vector2(0.52, 0.2), Vector2(0.84, 0.36), Vector2(0.76, 0.5), Vector2(0.46, 0.32)], s), Color(0.8, 0.8, 0.84), o * 0.6)
 		"workshop":
 			_box(img, Vector2(0.06, 0.42) * s, Vector2(0.94, 0.54) * s, WOOD, o)
 			_line(img, Vector2(0.14, 0.54) * s, Vector2(0.14, 0.92) * s, s * 0.07, BARK_D)

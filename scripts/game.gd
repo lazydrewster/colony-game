@@ -6,10 +6,10 @@ signal hour_changed(hour: int)
 signal speed_changed(level: int)
 signal message(text: String, kind: String)
 
-const DAY_SECONDS := 180.0          # real seconds per in-game day at 1x speed
+const DAY_SECONDS := 360.0          # real seconds per in-game day at 1x speed (a year is about 2 hours)
 const DAYS_PER_SEASON := 5
 const SEASONS := ["Spring", "Summer", "Autumn", "Winter"]
-const SPEEDS := [0.0, 1.0, 2.0, 3.0, 6.0, 12.0]  # index 0 is paused
+const SPEEDS := [0.0, 1.0, 2.0, 3.0, 4.0]  # index 0 is paused
 const FIRST_FROST_DAY := 14
 const START_HOUR := 7.0
 
@@ -68,6 +68,7 @@ var log_lines: Array = []
 var stats := {}                  # totals by source, for tuning
 var food_kinds := {}
 var firewood_target := 60        # keep this much firewood split
+var fish_until := 120            # fishers and woodland foragers stop when the store holds this much food
 var hunt_limit := 3              # stop hunting when no more than this many deer remain nearby
 
 # ---------------------------------------------------------------- crops and research
@@ -104,6 +105,20 @@ const TECHS := {
 		"unlocks": "Church and cemetery: a weekly service, and a proper place to mourn."},
 	"timber": {"name": "Timber framing", "cost": 36.0, "needs": ["storehouse"], "tier": 2,
 		"unlocks": "Upgrade log cabins to timber houses: sleeps 6, warmest."},
+	"trapping": {"name": "Trapping", "cost": 14.0, "needs": [], "tier": 1,
+		"unlocks": "Snare line: catches rabbits in the woods while nobody watches."},
+	"woodlore": {"name": "Woodland lore", "cost": 16.0, "needs": [], "tier": 1,
+		"unlocks": "Foragers gather mushrooms, nuts and herbs in the forest (spring to autumn)."},
+	"husbandry": {"name": "Animal husbandry", "cost": 30.0, "needs": ["storehouse"], "tier": 2,
+		"unlocks": "Chicken coop (eggs) and goat pen (milk). Animals need feeding over winter."},
+	"berries": {"name": "Berry growing", "cost": 22.0, "needs": ["garden"], "tier": 2,
+		"unlocks": "Berry fields: planted bushes that fruit every summer."},
+	"forestry": {"name": "Forestry", "cost": 22.0, "needs": ["axes"], "tier": 2,
+		"unlocks": "Forester's lodge: plants and tends trees. Birch grows fast; oak gives the most wood."},
+	"kitchen": {"name": "Kitchens", "cost": 30.0, "needs": ["hearth"], "tier": 2,
+		"unlocks": "Kitchen: cooks twice as fast as the fire pit and makes stew that goes further."},
+	"orchards": {"name": "Orchards", "cost": 40.0, "needs": ["berries"], "tier": 3,
+		"unlocks": "Orchards of apple and plum: slow to start, then fruit every autumn."},
 	"mill": {"name": "Milling", "cost": 0.0, "needs": ["garden", "timber"], "tier": 2, "later": true,
 		"unlocks": "Watermill: grain into flour, bread and pies."},
 	"smithing": {"name": "Smithing", "cost": 0.0, "needs": ["axes"], "tier": 2, "later": true,
@@ -113,6 +128,7 @@ const TECHS := {
 }
 
 var research := {"done": [], "current": "", "progress": {}}
+const RESEARCH_RATE := 0.5   # research takes twice as long as the listed hours of study
 
 
 func tech_done(id: String) -> bool:
@@ -133,20 +149,59 @@ func add_research(hours: float) -> void:
 	var cur: String = research["current"]
 	if cur == "" or not tech_available(cur):
 		return
-	research["progress"][cur] = research["progress"].get(cur, 0.0) + hours
+	research["progress"][cur] = research["progress"].get(cur, 0.0) + hours * RESEARCH_RATE
 	if research["progress"][cur] >= TECHS[cur]["cost"]:
 		research["done"].append(cur)
 		research["current"] = ""
-		post("Research finished: %s. %s" % [TECHS[cur]["name"], TECHS[cur]["unlocks"]], "good")
-		for id in TECHS:
-			if tech_available(id):
-				research["current"] = id
-				break
+		post("Research finished: %s. %s Choose what to study next." % [TECHS[cur]["name"], TECHS[cur]["unlocks"]], "good")
 
 
 func add_food(kind: String, n: int) -> void:
 	stock.food += n
 	food_kinds[kind] = food_kinds.get(kind, 0) + n
+
+
+const READY_KINDS := ["meals", "stew", "berries", "cabbage", "stores", "eggs", "milk", "fruit", "forage"]
+
+
+func is_ready_kind(k: String) -> bool:
+	## Ready food can be eaten as it is; everything else (meat, fish, grain, potatoes, beans) needs cooking.
+	return k in READY_KINDS
+
+
+func ready_food() -> int:
+	var n := 0
+	for k in food_kinds:
+		if is_ready_kind(k):
+			n += food_kinds[k]
+	return n
+
+
+func take_kind_from(n: int, ready: bool) -> String:
+	## Take n food of the ready (or raw) group, the best or most plentiful first. Returns the first kind taken.
+	var took := ""
+	while n > 0:
+		var k := ""
+		if ready:
+			for pref in ["stew", "meals"]:
+				if food_kinds.get(pref, 0) > 0:
+					k = pref
+					break
+		if k == "":
+			var most := 0
+			for kk in food_kinds:
+				if is_ready_kind(kk) == ready and food_kinds[kk] > most:
+					most = food_kinds[kk]
+					k = kk
+		if k == "":
+			break
+		var m: int = mini(n, food_kinds[k])
+		food_kinds[k] -= m
+		stock.food -= m
+		n -= m
+		if took == "":
+			took = k
+	return took
 
 
 func take_food(n: int, prefer: String = "meals") -> String:
@@ -177,11 +232,19 @@ func take_food(n: int, prefer: String = "meals") -> String:
 
 
 func raw_food() -> int:
-	return stock.food - food_kinds.get("meals", 0)
+	return stock.food - ready_food()
 
 
 const FOOD_NAMES := {"stores": "ship's stores", "berries": "berries", "meat": "meat", "wheat": "wheat",
-	"potatoes": "potatoes", "beans": "beans", "cabbage": "cabbage", "meals": "cooked meals", "fish": "fish"}
+	"potatoes": "potatoes", "beans": "beans", "cabbage": "cabbage", "meals": "cooked meals", "fish": "fish",
+	"stew": "kitchen stew", "eggs": "eggs", "milk": "goat's milk", "fruit": "fruit", "forage": "mushrooms and nuts", "rabbit": "rabbit"}
+
+
+var use_fahrenheit := false
+
+
+func temp_text(c: float) -> String:
+	return "%d°F" % roundi(c * 9.0 / 5.0 + 32.0) if use_fahrenheit else "%d°C" % roundi(c)
 
 
 func food_breakdown() -> String:

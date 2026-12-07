@@ -84,7 +84,8 @@ func _raw_height(x: float, z: float) -> float:
 		var dist := absf(z - sz)
 		var mouth := maxf(0.0, 12.0 - (x - cx)) * 0.35    # the river widens into a mouth at the shore
 		var carve := 1.0 - smoothstep(3.0 + mouth, 9.0 + mouth, dist)
-		var bed := 0.25 + maxf(0.0, (x - cx)) * 0.02
+		# the bed runs down to below sea level at the shore, so the river cuts through the beach
+		var bed := lerpf(-0.35, 0.25 + maxf(0.0, (x - cx)) * 0.02, smoothstep(0.0, 16.0, x - cx))
 		h = lerpf(h, minf(h, bed), carve)
 	return h
 
@@ -236,10 +237,10 @@ func build_stream_mesh() -> ArrayMesh:
 		var z := stream_z[int(x)]
 		var cx := coast_x[clampi(int(z), 0, SIZE)]
 		var d := x - cx
-		if d >= -3.0:
+		if d >= -4.0:
 			var bed := height_at(x, z)
-			var y := maxf(bed + 0.3, 0.02)
-			y = lerpf(-0.15, y, smoothstep(-2.0, 8.0, d))   # dips under the sea surface so the mouth blends in
+			var y := maxf(bed + 0.3, 0.03)
+			y = lerpf(0.03, y, smoothstep(0.0, 16.0, d))   # settles to sea level across the beach
 			pts.append(Vector3(x, y, z))
 			widths.append(3.4 + maxf(0.0, 12.0 - d) * 0.35)
 		x += 2.0

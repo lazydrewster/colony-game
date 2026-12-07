@@ -12,6 +12,8 @@ uniform sampler2D brush_noise : repeat_enable, filter_linear;
 uniform sampler2D fert_tex : source_color, filter_nearest;
 uniform float fert_show = 0.0;
 uniform sampler2D path_tex : filter_linear;
+uniform sampler2D zone_tex : filter_linear;
+uniform vec4 zone_show = vec4(0.0);
 uniform vec3 path_color : source_color = vec3(0.47, 0.38, 0.27);
 
 varying float true_h;
@@ -58,6 +60,16 @@ void fragment() {
 	land = mix(land, path_color * (0.8 + 0.35 * n1), pth * 0.9);
 	vec3 fert = texture(fert_tex, wpos / world_size).rgb;
 	land = mix(land, fert * (0.85 + 0.25 * n1), fert_show * 0.85);
+	// painted zones, shown while that zone tool is in hand: a soft wash with a brushed edge
+	vec4 zs = texture(zone_tex, wpos / world_size) * zone_show;
+	vec3 zc = vec3(0.0);
+	float za = 0.0;
+	if (zs.r > 0.01) { zc += vec3(0.85, 0.25, 0.15) * zs.r; za = max(za, zs.r); }
+	if (zs.g > 0.01) { zc += vec3(0.75, 0.2, 0.55) * zs.g; za = max(za, zs.g); }
+	if (zs.b > 0.01) { zc += vec3(0.25, 0.7, 0.3) * zs.b; za = max(za, zs.b); }
+	if (zs.a > 0.01) { zc += vec3(0.85, 0.6, 0.15) * zs.a; za = max(za, zs.a); }
+	float zedge = smoothstep(0.35, 0.6, za + (n2 - 0.5) * 0.3);
+	land = mix(land, zc / max(za, 0.001) * (0.85 + 0.3 * n1), zedge * 0.45);
 	vec3 col = mix(paper, land, rv);
 	col = mix(col, ink_color, border * 0.55);
 	ALBEDO = col;

@@ -29,6 +29,9 @@ var roster_box: VBoxContainer
 var count_label: Label
 var land_button: Button
 var checks: Array = []
+var paper_rect: ColorRect
+var wob := FastNoiseLite.new()
+var washes: Array = []       # watercolour blots [pos, radius, colour]
 
 
 func _ready() -> void:
@@ -64,6 +67,21 @@ func _layout() -> void:
 	for i in 600:
 		speckles.append([Vector2(r.randf() * size.x, r.randf() * size.y), r.randf_range(0.5, 2.0), r.randf_range(0.03, 0.1)])
 	_layout_detail(r, w, h)
+	wob.seed = Game.world_seed + 3
+	wob.frequency = 0.05
+	if paper_rect:
+		paper_rect.size = size
+		(paper_rect.material as ShaderMaterial).set_shader_parameter("screen_size", size)
+	washes.clear()
+	for q in forests:
+		if r.randf() < 0.35:
+			washes.append([q, r.randf_range(16, 30), Color(0.45, 0.55, 0.3, 0.07)])
+	for pk in ranges:
+		washes.append([pk[0], pk[1] * 1.6, Color(0.55, 0.42, 0.28, 0.07)])
+	for i in 40:
+		var q := Vector2(r.randf_range(w * 0.45, size.x), r.randf() * h)
+		if _land_at(q):
+			washes.append([q, r.randf_range(30, 80), Color(0.62, 0.6, 0.36, 0.045)])
 	hills.clear()
 	for i in 70:
 		var p := Vector2(r.randf_range(w * 0.5, w * 0.98), r.randf() * h)
@@ -123,6 +141,48 @@ func _layout_detail(r: RandomNumberGenerator, w: float, h: float) -> void:
 		soundings.append([Vector2(cx - dist, y), str(int(2 + dist / 14.0 + r.randf_range(0, 4)))])
 
 
+## A line as if inked by hand: points nudged by noise, drawn twice with a faint second pass.
+func _wobbly(pts: PackedVector2Array, amp: float, step: float = 6.0) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for k in pts.size() - 1:
+		var a := pts[k]
+		var b := pts[k + 1]
+		var n := maxi(1, int(a.distance_to(b) / step))
+		for j in n:
+			var q := a.lerp(b, float(j) / n)
+			out.append(q + Vector2(wob.get_noise_2d(q.x, q.y + 50.0), wob.get_noise_2d(q.x + 90.0, q.y)) * amp)
+	if pts.size() > 0:
+		out.append(pts[pts.size() - 1])
+	return out
+
+
+func _ink(pts: PackedVector2Array, col: Color, w: float, amp: float = 1.2) -> void:
+	if pts.size() < 2:
+		return
+	draw_polyline(_wobbly(pts, amp), col, w, true)
+	var faint := col
+	faint.a *= 0.35
+	var shifted := PackedVector2Array()
+	for q in pts:
+		shifted.append(q + Vector2(0.8, 0.6))
+	draw_polyline(_wobbly(shifted, amp * 1.6), faint, maxf(w * 0.6, 0.8), true)
+
+
+func _shifted_coast(dx: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for k in coast.size():
+		var q := coast[k]
+		out.append(Vector2(q.x + dx + wob.get_noise_1d(q.y * 0.6 + dx * 7.0) * absf(dx) * 0.25, q.y))
+	return out
+
+
+func _band(a: PackedVector2Array, b: PackedVector2Array, col: Color) -> void:
+	var poly := PackedVector2Array(a)
+	for k in range(b.size() - 1, -1, -1):
+		poly.append(b[k])
+	draw_colored_polygon(poly, col)
+
+
 func _land_at(p: Vector2) -> bool:
 	var idx := int(float(coast.size() - 1) * (p.y + 10.0) / (size.y + 20.0))
 	idx = clampi(idx, 0, coast.size() - 1)
@@ -137,6 +197,14 @@ func _far_from_sites(p: Vector2, d: float) -> bool:
 
 
 func _build_ui() -> void:
+	# paper texture, multiplied over the drawn chart (UI panels sit above it)
+	paper_rect = ColorRect.new()
+	paper_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var pm := ShaderMaterial.new()
+	pm.shader = load("res://shaders/parchment.gdshader")
+	pm.set_shader_parameter("seed", float(Game.world_seed % 1000))
+	paper_rect.material = pm
+	add_child(paper_rect)
 	var title := Label.new()
 	title.text = "Chart of the Eastern Shore, as sighted from the ship"
 	title.position = Vector2(30, 18)
@@ -387,6 +455,25 @@ func _draw() -> void:
 	sea.append_array(coast)
 	sea.append(Vector2(-10, size.y + 10))
 	draw_colored_polygon(sea, SEA)
+	# watercolour: shallow water washes hugging the shore, deeper blue bleeding out to sea
+	for dx in [-70.0, -44.0, -26.0, -12.0]:
+		_band(_shifted_coast(dx), coast, Color(0.48, 0.64, 0.66, 0.09))
+	_ink(_shifted_coast(-70.0), Color(0.36, 0.5, 0.55, 0.25), 1.0, 2.0)
+	# land: ochre-green wash along the shore, blots inland
+	for dx in [10.0, 30.0, 60.0]:
+		_band(coast, _shifted_coast(dx), Color(0.6, 0.62, 0.38, 0.07))
+	for wsh in washes:
+		var c0: Vector2 = wsh[0]
+		var rr: float = wsh[1]
+		var poly := PackedVector2Array()
+		for k in 14:
+			var a := TAU * k / 14.0
+			poly.append(c0 + Vector2(cos(a), sin(a) * 0.8) * rr * (0.75 + 0.5 * (wob.get_noise_2d(c0.x + k * 13.0, c0.y) + 0.5)))
+		draw_colored_polygon(poly, wsh[2])
+		poly.append(poly[0])
+		var rim: Color = wsh[2]
+		rim.a *= 1.6
+		draw_polyline(poly, rim, 1.2, true)
 	for s in speckles:
 		draw_circle(s[0], s[1], Color(0.4, 0.3, 0.15, s[2]))
 	# wave hatches
@@ -398,17 +485,18 @@ func _draw() -> void:
 		draw_arc(Vector2(x, y), 8.0, PI * 1.1, PI * 1.9, 6, INK_LIGHT, 1.0)
 		draw_arc(Vector2(x + 14, y), 8.0, PI * 1.1, PI * 1.9, 6, INK_LIGHT, 1.0)
 	# coast lines: a heavy one and a faint offshore echo
-	draw_polyline(coast, INK, 2.5, true)
-	var echo := PackedVector2Array()
-	for p in coast:
-		echo.append(p - Vector2(12, 0))
-	draw_polyline(echo, INK_LIGHT, 1.0, true)
+	_ink(coast, INK, 2.4, 1.5)
+	_ink(_shifted_coast(-12.0), INK_LIGHT, 1.0, 1.5)
+	# short shore hatching just inland, like a pen shading the beach
+	for k in range(0, coast.size(), 2):
+		var q := coast[k]
+		draw_line(q + Vector2(3, 0), q + Vector2(9, 2), INK_LIGHT, 1.0)
 	# sketched hills and trees inland
 	for hdata in hills:
 		var p: Vector2 = hdata[0]
 		match hdata[1]:
 			0:
-				draw_polyline(PackedVector2Array([p + Vector2(-12, 6), p + Vector2(0, -8), p + Vector2(12, 6)]), INK_LIGHT, 1.5)
+				_ink(PackedVector2Array([p + Vector2(-12, 6), p + Vector2(0, -8), p + Vector2(12, 6)]), INK_LIGHT, 1.5, 0.8)
 			1:
 				draw_line(p + Vector2(0, 8), p + Vector2(0, -2), INK_LIGHT, 1.5)
 				draw_polyline(PackedVector2Array([p + Vector2(-6, 2), p + Vector2(0, -10), p + Vector2(6, 2), p + Vector2(-6, 2)]), INK_LIGHT, 1.2)
@@ -436,7 +524,7 @@ func _draw() -> void:
 		var top := q + Vector2(0, -sz * 0.7)
 		var b := q + Vector2(sz, sz * 0.5)
 		draw_colored_polygon(PackedVector2Array([a, top, b]), PAPER.lightened(0.05))
-		draw_polyline(PackedVector2Array([a, top, b]), INK, 1.6, true)
+		_ink(PackedVector2Array([a, top, b]), INK, 1.6, 0.9)
 		for k in 4:
 			var t := 0.25 + float(k) * 0.17
 			var s0 := top.lerp(b, t)
@@ -448,9 +536,13 @@ func _draw() -> void:
 		draw_arc(q + Vector2(0, -2), 4.0, 0, TAU, 10, INK_LIGHT.lerp(INK, 0.4), 1.0)
 	# rivers, widening toward the mouth
 	for rv in rivers:
-		for k in rv.size() - 1:
-			var t := float(k) / float(rv.size() - 1)
-			draw_line(rv[k], rv[k + 1], Color(0.36, 0.42, 0.45, 0.9), 1.0 + t * 2.5, true)
+		var wv := _wobbly(rv, 1.0, 4.0)
+		for k in wv.size() - 1:
+			var t := float(k) / float(wv.size() - 1)
+			draw_line(wv[k], wv[k + 1], Color(0.48, 0.62, 0.66, 0.35), 4.0 + t * 6.0, true)
+		for k in wv.size() - 1:
+			var t := float(k) / float(wv.size() - 1)
+			draw_line(wv[k], wv[k + 1], Color(0.3, 0.36, 0.4, 0.9), 0.8 + t * 2.0, true)
 	# rhumb lines from the compass
 	var c := Vector2(70, size.y - 80)
 	for k in 16:

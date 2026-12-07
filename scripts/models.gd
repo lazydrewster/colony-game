@@ -196,6 +196,27 @@ static func tree_mesh(pine: bool, variant: int) -> ArrayMesh:
 		return merge(parts))
 
 
+static func birch_mesh(variant: int) -> ArrayMesh:
+	## Birch: a slim white trunk with dark marks and a light, airy crown.
+	return _cached("birch_%d" % variant, func():
+		var r := RandomNumberGenerator.new()
+		r.seed = variant * 104729 + 3
+		var parts := []
+		var h := r.randf_range(3.6, 4.6)
+		parts.append([cyl(0.08, 0.15, h, 7), xf(Vector3(0, h * 0.5, 0)), Color(0.9, 0.88, 0.82), 0])
+		for k in 6:
+			var y := r.randf_range(0.4, h - 0.3)
+			parts.append([box(Vector3(0.2, 0.05, 0.2)), xf(Vector3(0, y, 0), Vector3(0, r.randf() * TAU, 0)), Color(0.18, 0.16, 0.14), 0])
+		var green := Color.from_hsv(r.randf_range(0.18, 0.24), r.randf_range(0.45, 0.6), r.randf_range(0.42, 0.55))
+		for i in r.randi_range(10, 14):
+			var a := r.randf() * TAU
+			var d := sqrt(r.randf()) * 1.0
+			var y := h - 0.4 + r.randf_range(0.0, 2.2) - d * 0.4
+			var s := r.randf_range(0.4, 0.6)
+			parts.append([sphere(1.0, 7), xf(Vector3(cos(a) * d, y, sin(a) * d), Vector3(r.randf(), r.randf(), 0), Vector3(s, s * 0.9, s)), green.lightened(r.randf_range(-0.05, 0.12)), 1])
+		return merge(parts))
+
+
 static func rock_mesh(variant: int) -> ArrayMesh:
 	return _cached("rock%d" % variant, func():
 		var r := RandomNumberGenerator.new()
