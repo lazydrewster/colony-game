@@ -16,6 +16,7 @@ var wells: Array[Vector2] = []    # wells water the ground right around them
 var noise := FastNoiseLite.new()
 var detail := FastNoiseLite.new()
 var coast_noise := FastNoiseLite.new()
+var meadow_noise := FastNoiseLite.new()   # broad flat meadows between the hills
 
 
 func generate(site: Dictionary) -> void:
@@ -28,6 +29,8 @@ func generate(site: Dictionary) -> void:
 	detail.frequency = 0.08
 	coast_noise.seed = s + 2
 	coast_noise.frequency = 0.02
+	meadow_noise.seed = s + 3
+	meadow_noise.frequency = 0.018
 	coast_x.resize(N)
 	for z in N:
 		coast_x[z] = 34.0 + coast_noise.get_noise_1d(z) * 10.0
@@ -60,6 +63,13 @@ func _raw_height(x: float, z: float) -> float:
 		h = 0.6 + minf(d, 14.0) * 0.12          # beach ramp
 		var inland := smoothstep(6.0, 40.0, d)
 		h += inland * (2.0 + (noise.get_noise_2d(x, z) * 0.5 + 0.5) * 9.0 * hills)
+		# flat land for farming: a flood plain along the river and broad meadows inland
+		var base := 0.6 + minf(d, 14.0) * 0.12
+		var sz0 := stream_z[clampi(int(x), 0, SIZE)]
+		var plain := (1.0 - smoothstep(9.0, 30.0, absf(z - sz0))) * smoothstep(2.0, 10.0, d)
+		h = lerpf(h, base + inland * (1.0 + 0.6 * hills), plain * 0.85)
+		var m := meadow_mask(x, z)
+		h = lerpf(h, base + inland * (2.0 + 3.5 * hills), m * 0.8)
 		if arche["kind"] == "cliff":
 			var dz := absf(z - SIZE * 0.5)
 			var cove := smoothstep(10.0, 22.0, dz)
@@ -72,7 +82,8 @@ func _raw_height(x: float, z: float) -> float:
 	if x >= cx - 4.0:
 		var sz := stream_z[clampi(int(x), 0, SIZE)]
 		var dist := absf(z - sz)
-		var carve := 1.0 - smoothstep(3.0, 9.0, dist)
+		var mouth := maxf(0.0, 12.0 - (x - cx)) * 0.35    # the river widens into a mouth at the shore
+		var carve := 1.0 - smoothstep(3.0 + mouth, 9.0 + mouth, dist)
 		var bed := 0.25 + maxf(0.0, (x - cx)) * 0.02
 		h = lerpf(h, minf(h, bed), carve)
 	return h
@@ -103,9 +114,14 @@ func is_land(x: float, z: float) -> bool:
 
 
 func in_stream(x: float, z: float) -> bool:
-	if x < coast_x[clampi(int(z), 0, SIZE)]:
+	var cx := coast_x[clampi(int(z), 0, SIZE)]
+	if x < cx:
 		return false
-	return absf(z - stream_z[clampi(int(x), 0, SIZE)]) < 3.4
+	return absf(z - stream_z[clampi(int(x), 0, SIZE)]) < 3.4 + maxf(0.0, 12.0 - (x - cx)) * 0.35
+
+
+func meadow_mask(x: float, z: float) -> float:
+	return smoothstep(0.05, 0.3, meadow_noise.get_noise_2d(x, z))
 
 
 func fertility(x: float, z: float) -> float:
@@ -119,6 +135,7 @@ func fertility(x: float, z: float) -> float:
 		var ds := absf(z - stream_z[clampi(int(x), 0, SIZE)])
 		f += 0.5 * clampf(1.0 - ds / 16.0, 0.0, 1.0)
 	f -= (1.0 - smoothstep(1.2, 2.4, h)) * 0.6
+	f += meadow_mask(x, z) * 0.15
 	f += detail.get_noise_2d(x * 0.4 + 300.0, z * 0.4) * 0.35
 	f *= float(arche["fertile"])
 	for w in wells:
@@ -210,20 +227,30 @@ func build_mesh(step: float = 1.5) -> ArrayMesh:
 func build_stream_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	## The river runs from the inland edge down to the shore and ends in a widening mouth
+	## that meets the sea at sea level; it no longer continues out over the water.
 	var pts := []
+	var widths := []
 	var x := 0.0
 	while x <= SIZE:
 		var z := stream_z[int(x)]
-		var bed := height_at(x, z)
-		pts.append(Vector3(x, maxf(bed + 0.3, 0.02), z))
+		var cx := coast_x[clampi(int(z), 0, SIZE)]
+		var d := x - cx
+		if d >= -3.0:
+			var bed := height_at(x, z)
+			var y := maxf(bed + 0.3, 0.02)
+			y = lerpf(-0.15, y, smoothstep(-2.0, 8.0, d))   # dips under the sea surface so the mouth blends in
+			pts.append(Vector3(x, y, z))
+			widths.append(3.4 + maxf(0.0, 12.0 - d) * 0.35)
 		x += 2.0
 	for i in pts.size() - 1:
 		var a: Vector3 = pts[i]
 		var b: Vector3 = pts[i + 1]
-		var w := 3.4
+		var w: float = widths[i]
+		var wb: float = widths[i + 1]
 		# offset across the flow, so bends keep their width
 		var pa: Vector3 = (b - (pts[i - 1] if i > 0 else a)).normalized().cross(Vector3.UP) * w
-		var pb: Vector3 = ((pts[i + 2] if i + 2 < pts.size() else b) - a).normalized().cross(Vector3.UP) * w
+		var pb: Vector3 = ((pts[i + 2] if i + 2 < pts.size() else b) - a).normalized().cross(Vector3.UP) * wb
 		pa.y = 0
 		pb.y = 0
 		var v := [a + pa, a - pa, b + pb, b - pb]

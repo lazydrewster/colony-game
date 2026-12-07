@@ -315,6 +315,9 @@ class StructureObj extends WorldObj:
 	var soil_bonus := 0.0       # beans leave the soil better for the next crop
 	# upgrades: the new building goes up around the old one, which stays in use until it's done
 	var upgrade_of: Node = null
+	var next_crop := ""          # fields: what to sow after this harvest
+	var dismantle := false       # marked to be taken down for half its wood
+	var dismantle_progress := 0.0
 	var glow: Node3D            # lit windows when people are home at night
 	var chop_spot := Vector3.ZERO   # woodshed: where the chopping block stands
 	var foundation: MeshInstance3D
@@ -371,12 +374,48 @@ class StructureObj extends WorldObj:
 				shelter_warmth = 18.0
 				footprint = Vector2(5.8, 6.6)
 				_build_timber_house(5.6, 6.4)
-			"workbench":
-				label = "Workbench"
+			"study":
+				label = "Study"
+				work_needed = 5.0
+				wood_needed = 8
+				footprint = Vector2(3.6, 3.8)
+				_build_study()
+			"workshop":
+				label = "Workshop"
+				work_needed = 4.0
+				wood_needed = 6
+				footprint = Vector2(3.6, 2.6)
+				_build_workshop()
+			"dock":
+				label = "Fishing dock"
+				work_needed = 6.0
+				wood_needed = 12
+				footprint = Vector2(2.6, 9.0)
+				_build_dock()
+			"hall":
+				label = "Mess hall"
+				work_needed = 14.0
+				wood_needed = 30
+				footprint = Vector2(6.6, 8.4)
+				_build_hall()
+			"church":
+				label = "Church"
+				work_needed = 16.0
+				wood_needed = 32
+				footprint = Vector2(5.0, 7.6)
+				_build_church()
+			"cemetery":
+				label = "Cemetery"
 				work_needed = 3.0
 				wood_needed = 6
-				footprint = Vector2(3.0, 2.2)
-				_build_workbench()
+				footprint = Vector2(6.0, 6.0)
+				_build_cemetery()
+			"post":
+				label = "Trading post"
+				work_needed = 10.0
+				wood_needed = 22
+				footprint = Vector2(5.6, 5.4)
+				_build_post()
 			"warehouse":
 				label = "Warehouse"
 				work_needed = 12.0
@@ -407,12 +446,7 @@ class StructureObj extends WorldObj:
 				footprint = Vector2(8, 8)
 				var soil := M.part(M.box(Vector3(8, 0.12, 8)), Color(0.38, 0.28, 0.19), Vector3(0, 0.02, 0), self)
 				built_parts.append(soil)
-				for zx in 9:
-					for zz in 5:
-						var c := M.part(M.grass_tuft(), Color(0.5, 0.65, 0.25), Vector3(-3.6 + zx * 0.9, 0.3, -3.2 + zz * 1.6), self)
-						c.rotation.y = randf() * TAU
-						c.visible = false
-						crop_parts.append(c)
+				set_field_size(Vector2(8, 8))
 			"wreck":
 				label = "Ship (being broken up)"
 				work_needed = 14.0
@@ -619,6 +653,158 @@ class StructureObj extends WorldObj:
 		smoke.material_override = sm
 		smoke.position.y = 0.3
 		add_child(smoke)
+
+	func _build_study() -> void:
+		## A small log hut with a stove: books, a desk by the window and a lamp that burns late.
+		_build_log_house(3.4, 3.6, 6, true, false)
+		# a slate board by the door with chalked figures
+		_p(M.box(Vector3(0.7, 0.5, 0.05)), Color(0.2, 0.22, 0.24), Vector3(-1.1, 1.0, 1.98))
+		_p(M.box(Vector3(0.78, 0.06, 0.07)), LOG_DARK, Vector3(-1.1, 1.27, 1.99))
+		for k in 3:
+			_p(M.box(Vector3(0.4 - k * 0.08, 0.02, 0.01)), Color(0.9, 0.9, 0.85), Vector3(-1.15, 1.12 - k * 0.1, 2.01))
+		_p(M.cyl(0.03, 0.03, 0.9, 5), LOG_DARK, Vector3(-1.4, 0.45, 1.98))
+		_p(M.cyl(0.03, 0.03, 0.9, 5), LOG_DARK, Vector3(-0.8, 0.45, 1.98))
+
+	func _build_workshop() -> void:
+		## The old workbench grown into a workshop: bench, vice and tools, a grindstone,
+		## a rack of new handles and an anvil on a stump. Tools for everyone are made here.
+		_build_workbench()
+		_p(M.cyl(0.32, 0.32, 0.1, 12), Color(0.6, 0.58, 0.52), Vector3(1.75, 0.7, 0.6), Vector3(PI / 2, 0, 0))
+		for sx in [-1, 1]:
+			_p(M.box(Vector3(0.06, 0.7, 0.06)), LOG_DARK, Vector3(1.75, 0.35, 0.6 + sx * 0.12))
+		_p(M.cyl(0.3, 0.34, 0.6, 9), LOG, Vector3(-1.85, 0.3, 0.7))
+		_p(M.box(Vector3(0.5, 0.18, 0.2)), Color(0.25, 0.25, 0.28), Vector3(-1.85, 0.68, 0.7))
+		_p(M.prism(0.2, 0.15, 0.2), Color(0.25, 0.25, 0.28), Vector3(-1.55, 0.7, 0.7), Vector3(0, 0, -PI / 2))
+		for k in 5:
+			_p(M.cyl(0.025, 0.025, 1.0, 5), Color(0.62, 0.48, 0.3), Vector3(-0.8 + k * 0.18, 1.55, -0.82), Vector3(0.15, 0, 0))
+
+	func _build_dock() -> void:
+		## A plank pier on posts running out over the water, with a rowboat, a net rack and barrels.
+		## Its front (+z) reaches out to sea.
+		var plank := Color(0.5, 0.38, 0.25)
+		for k in 5:
+			var z := -4.0 + k * 2.0
+			for sx in [-1, 1]:
+				_p(M.cyl(0.11, 0.13, 3.4, 6), LOG_DARK, Vector3(sx * 1.1, -0.9, z))
+		for k in 22:
+			_p(M.box(Vector3(2.5, 0.07, 0.38)), plank.lightened(0.05 * float(k % 3)), Vector3(0, 0.75, -4.3 + k * 0.41))
+		for sx in [-1, 1]:
+			_p(M.box(Vector3(0.12, 0.12, 9.0)), LOG_DARK, Vector3(sx * 1.15, 0.66, 0))
+		# rail along one side
+		for k in 5:
+			_p(M.cyl(0.04, 0.04, 0.9, 5), LOG_DARK, Vector3(1.15, 1.2, -4.0 + k * 2.0))
+		_p(M.cyl(0.035, 0.035, 8.2, 5), LOG, Vector3(1.15, 1.6, 0), Vector3(PI / 2, 0, 0))
+		# rowboat tied alongside
+		var boat := Color(0.42, 0.3, 0.2)
+		_p(M.box(Vector3(1.0, 0.35, 2.8)), boat, Vector3(-1.9, 0.05, 2.2))
+		_p(M.prism(1.0, 0.35, 0.8), boat, Vector3(-1.9, 0.05, 3.9), Vector3(PI / 2, 0, 0))
+		_p(M.box(Vector3(0.9, 0.04, 0.2)), plank, Vector3(-1.9, 0.22, 2.0))
+		_p(M.cyl(0.02, 0.02, 1.6, 4), Color(0.75, 0.68, 0.5), Vector3(-1.4, 0.4, 1.0), Vector3(0.6, 0, 1.2))
+		# net drying on a frame at the land end, barrels and a fish basket
+		for sx in [-0.8, 0.8]:
+			_p(M.cyl(0.04, 0.04, 1.6, 5), LOG_DARK, Vector3(sx, 1.55, -3.6))
+		_p(M.box(Vector3(1.6, 0.9, 0.02)), Color(0.6, 0.55, 0.42), Vector3(0, 1.75, -3.6))
+		for k in 2:
+			_p(M.cyl(0.25, 0.25, 0.6, 9), Color(0.48, 0.34, 0.2), Vector3(0.6 + k * 0.4, 1.08, -2.0 + k * 0.5))
+		_p(M.cyl(0.25, 0.2, 0.3, 8), Color(0.65, 0.55, 0.35), Vector3(-0.6, 0.93, 3.6))
+
+	func _build_hall() -> void:
+		## A long log hall with a wide door and two chimneys: everyone eats together here.
+		_build_log_house(6.4, 8.2, 8, true, true)
+		_window(Vector3(-2.2, 1.3, 4.26), 0.8, 0.6, 1)
+		_window(Vector3(2.2, 1.3, 4.26), 0.8, 0.6, 1)
+		for i in 9:
+			_p(M.box(Vector3(0.7, 0.45, 0.7)), STONE.darkened(0.05 * float(i % 2)), Vector3(-3.4, 0.3 + i * 0.45, 2.0))
+		# a bench by the door and a bell on a post to call people in
+		_p(M.box(Vector3(1.6, 0.08, 0.35)), LOG, Vector3(-2.2, 0.45, 4.9))
+		for sx in [-0.7, 0.7]:
+			_p(M.box(Vector3(0.08, 0.45, 0.3)), LOG_DARK, Vector3(-2.2 + sx, 0.22, 4.9))
+		_p(M.cyl(0.06, 0.07, 2.2, 6), LOG_DARK, Vector3(3.4, 1.1, 4.8))
+		_p(M.box(Vector3(0.5, 0.06, 0.06)), LOG_DARK, Vector3(3.2, 2.1, 4.8))
+		_p(M.cyl(0.06, 0.13, 0.2, 8), Color(0.65, 0.5, 0.25), Vector3(3.05, 1.95, 4.8))
+
+	func _build_church() -> void:
+		## A tall plank church with a steep roof, a bell tower and steeple over the door.
+		var wall := Color(0.82, 0.78, 0.68)
+		var trim := Color(0.32, 0.22, 0.14)
+		var w := 4.6
+		var d := 7.2
+		var wall_h := 3.2
+		_p(M.box(Vector3(w + 0.3, 0.35, d + 0.3)), STONE, Vector3(0, 0.17, 0))
+		for sz in [-1, 1]:
+			_p(M.box(Vector3(w, wall_h, 0.16)), wall, Vector3(0, 0.35 + wall_h * 0.5, sz * d * 0.5))
+		for sx in [-1, 1]:
+			_p(M.box(Vector3(0.16, wall_h, d)), wall.darkened(0.06), Vector3(sx * w * 0.5, 0.35 + wall_h * 0.5, 0))
+			for k in 3:
+				_p(M.box(Vector3(0.06, 1.3, 0.55)), Color(0.28, 0.34, 0.42), Vector3(sx * (w * 0.5 + 0.05), 2.1, -2.2 + k * 2.2))
+				_p(M.prism(0.55, 0.3, 0.06), trim, Vector3(sx * (w * 0.5 + 0.06), 2.9, -2.2 + k * 2.2), Vector3(0, PI / 2, 0))
+		for i in 8:
+			_p(M.box(Vector3(0.05, wall_h, 0.04)), wall.darkened(0.15), Vector3(-w * 0.5 + 0.3 + i * 0.57, 0.35 + wall_h * 0.5, d * 0.5 + 0.09))
+		var top := 0.35 + wall_h
+		var rise := w * 0.75
+		for sz in [-1, 1]:
+			_p(M.prism(w + 0.2, rise, 0.16), wall, Vector3(0, top + rise * 0.5, sz * d * 0.5))
+		var half := w * 0.5 + 0.3
+		var ang := atan2(rise, w * 0.5)
+		var slope := sqrt(half * half + rise * rise)
+		for sx in [-1, 1]:
+			_p(M.box(Vector3(slope, 0.1, d + 0.6)), Color(0.3, 0.24, 0.2), Vector3(sx * half * 0.5, top + rise * 0.5 + 0.06, 0), Vector3(0, 0, -sx * ang))
+		# bell tower and steeple over the front
+		var tz := d * 0.5 - 0.7
+		_p(M.box(Vector3(1.4, 1.6, 1.4)), wall, Vector3(0, top + rise + 0.3, tz))
+		for sx in [-1, 1]:
+			_p(M.box(Vector3(0.05, 0.7, 0.5)), Color(0.15, 0.12, 0.1), Vector3(sx * 0.71, top + rise + 0.5, tz))
+		_p(M.cyl(0.12, 0.2, 0.3, 8), Color(0.65, 0.5, 0.25), Vector3(0, top + rise + 0.5, tz))
+		_p(M.cyl(0.0, 1.05, 2.6, 4), Color(0.3, 0.24, 0.2), Vector3(0, top + rise + 2.4, tz), Vector3(0, PI / 4, 0))
+		_p(M.box(Vector3(0.06, 0.7, 0.06)), trim, Vector3(0, top + rise + 4.0, tz))
+		_p(M.box(Vector3(0.4, 0.06, 0.06)), trim, Vector3(0, top + rise + 4.1, tz))
+		_door(Vector3(0, 0.35, d * 0.5 + 0.1), 1.5, 2.3, true)
+		_window(Vector3(0, 3.0, d * 0.5 + 0.1), 0.6, 0.7, 1)
+
+	func _build_cemetery() -> void:
+		## A low picket fence with a gate; wooden markers are added as graves are dug.
+		var pale := Color(0.72, 0.66, 0.55)
+		for side in 4:
+			for k in 13:
+				var t := -2.9 + k * 0.48
+				if side == 0 and absf(t) < 0.6:
+					continue
+				var p := Vector3(t, 0.4, 3.0) if side == 0 else (Vector3(t, 0.4, -3.0) if side == 1 else Vector3(3.0 * (1 if side == 2 else -1), 0.4, t))
+				_p(M.box(Vector3(0.08, 0.8, 0.08)), pale, p)
+		for sz in [-3.0, 3.0]:
+			for y in [0.25, 0.6]:
+				_p(M.box(Vector3(6.0, 0.06, 0.04)), pale.darkened(0.1), Vector3(0, y, sz))
+		for sx in [-3.0, 3.0]:
+			for y in [0.25, 0.6]:
+				_p(M.box(Vector3(0.04, 0.06, 6.0)), pale.darkened(0.1), Vector3(sx, y, 0))
+		for sx in [-0.65, 0.65]:
+			_p(M.box(Vector3(0.14, 1.4, 0.14)), LOG_DARK, Vector3(sx, 0.7, 3.0))
+		_p(M.box(Vector3(1.44, 0.12, 0.14)), LOG_DARK, Vector3(0, 1.4, 3.0))
+		# a young yew in the corner
+		_p(M.cyl(0.08, 0.1, 1.0, 6), LOG_DARK, Vector3(-2.2, 0.5, -2.2))
+		_p(M.sphere(0.8, 8), Color(0.2, 0.32, 0.18), Vector3(-2.2, 1.5, -2.2))
+
+	func add_grave(n: int) -> void:
+		var x := -1.6 + float(n % 4) * 1.1
+		var z := -1.4 + float(n / 4) * 1.5
+		M.part(M.box(Vector3(0.7, 0.1, 1.3)), Color(0.36, 0.26, 0.18), Vector3(x, 0.05, z), self)
+		M.part(M.box(Vector3(0.08, 0.8, 0.08)), Color(0.55, 0.42, 0.28), Vector3(x, 0.4, z - 0.6), self)
+		M.part(M.box(Vector3(0.45, 0.08, 0.08)), Color(0.55, 0.42, 0.28), Vector3(x, 0.6, z - 0.6), self)
+
+	func _build_post() -> void:
+		## The Company's trading post: a log store with a deep porch, a counter, crates
+		## and a flagpole flying the Company colours, so the ship knows where to put in.
+		_build_log_house(5.0, 4.2, 7, false, false)
+		for sx in [-2.4, 0.0, 2.4]:
+			_p(M.cyl(0.08, 0.09, 2.3, 6), LOG_DARK, Vector3(sx, 1.15, 3.4))
+		_p(M.box(Vector3(5.4, 0.08, 1.6)), Color(0.36, 0.27, 0.2), Vector3(0, 2.3, 2.85), Vector3(-0.15, 0, 0))
+		_p(M.box(Vector3(5.2, 0.08, 1.3)), Color(0.5, 0.38, 0.25), Vector3(0, 0.08, 2.8))
+		_p(M.box(Vector3(1.6, 0.9, 0.5)), LOG, Vector3(-1.5, 0.5, 2.6))
+		for k in 3:
+			_p(M.box(Vector3(0.6, 0.5, 0.55)), Color(0.6, 0.46, 0.27), Vector3(1.6 + (k % 2) * 0.3, 0.33 + (k / 2) * 0.5, 2.7 - (k % 2) * 0.1))
+		_p(M.cyl(0.05, 0.07, 6.0, 6), LOG_DARK, Vector3(2.9, 3.0, -1.6))
+		_p(M.box(Vector3(0.04, 0.7, 1.1)), Color(0.15, 0.3, 0.55), Vector3(2.9, 5.55, -1.0))
+		_p(M.box(Vector3(0.045, 0.2, 1.1)), Color(0.85, 0.8, 0.7), Vector3(2.9, 5.55, -1.0))
 
 	func _build_workbench() -> void:
 		## A sturdy bench under a lean-to roof: a vice, saw, hammer, a notebook and a candle.
@@ -886,7 +1072,7 @@ class StructureObj extends WorldObj:
 		brace.rotation.z = atan2(hw * 2.0, top)
 
 	func show_foundation(drop: float) -> void:
-		if kind in ["field", "fire", "wreck"]:
+		if kind in ["field", "fire", "wreck", "cemetery"]:
 			return
 		if foundation == null:
 			foundation = MeshInstance3D.new()
@@ -901,6 +1087,29 @@ class StructureObj extends WorldObj:
 	func clear_ghost() -> void:
 		for c in find_children("*", "MeshInstance3D", true, false):
 			c.material_overlay = null
+
+	func set_field_size(fs: Vector2) -> void:
+		## Fields can be dragged out to any size; crop rows run every 1.6 m, plants every 0.9 m.
+		footprint = fs
+		var soil: MeshInstance3D = built_parts[0]
+		soil.mesh = M.box(Vector3(fs.x, 0.12, fs.y))
+		for c in crop_parts:
+			c.queue_free()
+		crop_parts.clear()
+		var nx := maxi(2, int(fs.x / 0.9))
+		var nz := maxi(2, int(fs.y / 1.6))
+		for zx in nx:
+			for zz in nz:
+				var p := Vector3(-fs.x * 0.5 + (zx + 0.5) * fs.x / nx, 0.3, -fs.y * 0.5 + (zz + 0.5) * fs.y / nz)
+				var c := M.part(M.grass_tuft(), Color(0.5, 0.65, 0.25), p, self)
+				c.rotation.y = randf() * TAU
+				c.visible = false
+				crop_parts.append(c)
+		work_needed = 5.0 * area_factor()
+
+	func area_factor() -> float:
+		## how this field compares with the standard 8 x 8 m plot
+		return footprint.x * footprint.y / 64.0
 
 	func set_ghost_ok(ok: bool) -> void:
 		if _ok_mat == null:
@@ -976,7 +1185,13 @@ class StructureObj extends WorldObj:
 		"woodshed": "Keeps up to 60 firewood dry in storms. Its chopping block is where logs get split into firewood.",
 		"rack": "Smokes and dries venison and fish: each deer gives 2 more food.",
 		"well": "Clean water close to camp: lifts everyone's mood and waters the ground right around it.",
-		"workbench": "Where settlers research new techs. Pick what to research in the Research tab.",
+		"study": "A quiet room to think and write. Research happens here. Pick what to research in the Research tab.",
+		"workshop": "Where tools are made: 2 wood makes a set. Tools wear out, and work without them goes slower.",
+		"dock": "Fishing from the pier: steady food that never runs out. Build it at the shore, reaching into the sea.",
+		"hall": "Meals eaten together here lift everyone's mood more than eating alone at the store.",
+		"church": "Every fifth day everyone gathers for a service, which lifts their mood for days.",
+		"cemetery": "Where the dead are buried. Mourners grieve less when a friend is laid to rest properly.",
+		"post": "The Company ship puts in here. While she is in, trade furs and wood for tools and food.",
 		"stockpile": "Where everything is kept until there's a proper store for it.",
 	}
 
@@ -1003,10 +1218,12 @@ class StructureObj extends WorldObj:
 				return "Fire pit\n%s · firewood for %.1f more hours\n%s\nCooked meals in store: %d" % ["Burning" if fuel > 0 else "Out", fuel, PURPOSE["fire"], Game.food_kinds.get("meals", 0)]
 			"woodshed":
 				return "Woodshed\n%s\nFirewood %d (keeping %d split)" % [PURPOSE["woodshed"], Game.stock.firewood, Game.firewood_target]
-			"workbench":
+			"workshop":
+				return "Workshop\n%s\nTools in store: %d (keeping %d ready)" % [PURPOSE["workshop"], Game.stock.get("tools", 0), Game.tools_target]
+			"study":
 				var cur: String = Game.research["current"]
-				return "Workbench\n%s\n%s" % [PURPOSE["workbench"], ("Researching: %s (%d%%)" % [Game.TECHS[cur]["name"], int(Game.research["progress"].get(cur, 0.0) / Game.TECHS[cur]["cost"] * 100)]) if cur != "" else "Nothing chosen to research."]
-			"warehouse", "rack", "well":
+				return "Study\n%s\n%s" % [PURPOSE["study"], ("Researching: %s (%d%%)" % [Game.TECHS[cur]["name"], int(Game.research["progress"].get(cur, 0.0) / Game.TECHS[cur]["cost"] * 100)]) if cur != "" else "Nothing chosen to research."]
+			"warehouse", "rack", "well", "dock", "hall", "church", "cemetery", "post":
 				return "%s\n%s" % [label, PURPOSE[kind]]
 		if PURPOSE.has(kind):
 			s += "\n" + PURPOSE[kind]

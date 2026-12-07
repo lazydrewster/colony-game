@@ -11,6 +11,8 @@ uniform vec3 ink_color : source_color = vec3(0.3, 0.21, 0.12);
 uniform sampler2D brush_noise : repeat_enable, filter_linear;
 uniform sampler2D fert_tex : source_color, filter_nearest;
 uniform float fert_show = 0.0;
+uniform sampler2D path_tex : filter_linear;
+uniform vec3 path_color : source_color = vec3(0.47, 0.38, 0.27);
 
 varying float true_h;
 varying float reveal;
@@ -50,6 +52,10 @@ void fragment() {
 	float border = (1.0 - smoothstep(0.0, 0.08, abs(r + edge_n - 0.5)));
 	// wet sand along the waterline
 	land *= mix(0.78, 1.0, smoothstep(0.15, 0.9, true_h));
+	// worn footpaths: packed earth where people walk often, ragged at the edges
+	float worn = texture(path_tex, wpos / world_size).r + (n2 - 0.5) * 0.25;
+	float pth = smoothstep(0.25, 0.7, worn) * (1.0 - sandy);
+	land = mix(land, path_color * (0.8 + 0.35 * n1), pth * 0.9);
 	vec3 fert = texture(fert_tex, wpos / world_size).rgb;
 	land = mix(land, fert * (0.85 + 0.25 * n1), fert_show * 0.85);
 	vec3 col = mix(paper, land, rv);

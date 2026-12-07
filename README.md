@@ -43,7 +43,7 @@ nights, and prepare for the first winter. All art is placeholder (primitive shap
 
 ### Round 3 additions
 
-- **Research.** Build a workbench; anyone with Research in their priorities works there. Pick the
+- **Research.** Build a study (a workbench in round 3); anyone with Research in their priorities works there. Pick the
   next tech in the Research tab. Tier 1: Storehouses (warehouse), Drying and smoking (drying rack),
   Kitchen gardens (beans, cabbage), Sharpened axes, Hearth cooking. Tier 2: Timber framing
   (timber houses). Milling, Smithing and Carts are shown for later.
@@ -63,6 +63,26 @@ nights, and prepare for the first winter. All art is placeholder (primitive shap
   warehouse and firewood into the woodshed.
 - **Clearer world:** colour-correct lighting, a banded soil map with a legend, grainy sand, wider
   rivers that run out to sea, an axe over trees marked for felling, and an icon for every building.
+
+### Round 4 additions
+
+- **Start with 5.** The ship's roll shows ten portrait cards (rendered from the real 3D model) with a
+  bar per skill; choose five. The rest follow: a wanderer on day 4, then two on each Company ship
+  (from day 8, every six days).
+- **Study and Workshop.** Research happens in the study. The workshop turns 2 wood into a set of
+  tools. Everyone's tools wear out (about a week of steady work); without them building, chopping,
+  farming and crafting run about 30% slower. A spare is fetched from the store automatically.
+- **New buildings:** fishing dock (built at the shore reaching into the sea; Fish work), mess hall
+  (eat meals together for extra mood), church (a service every fifth morning) and cemetery, and a
+  trading post (trade furs or wood for tools and ship's stores while the Company ship is in).
+- **Fields:** drag out a field to any size from 4 to 24 m a side; yield and work scale with area.
+  Once sown, pick the next crop for after harvest, or "Dig it up now" (loses the crop).
+- **More farmland:** flat river plains and open meadows, with fewer trees.
+- **Dismantle** any building for half its wood back; cancel a plan to get delivered wood back.
+- **Worn paths** appear where people walk often, and walking on them is about a third quicker.
+- **Also:** doors on every walled building, facing the camera by default (R to turn); more detailed
+  settlers (faces, clothes, jointed limbs); the river ends at the shore in a widening mouth; a more
+  detailed landing chart; distinct log and firewood icons; builders fell trees on their own site.
 
 ### Controls
 

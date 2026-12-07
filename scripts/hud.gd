@@ -66,7 +66,7 @@ func _ready() -> void:
 	top_label = _rich(false)
 	top_label.custom_minimum_size = Vector2(420, 26)
 	th.add_child(top_label)
-	for k in ["food", "wood", "firewood", "furs"]:
+	for k in ["food", "wood", "firewood", "furs", "tools"]:
 		var icon := TextureRect.new()
 		icon.texture = Icons.get_icon(k, 32)
 		icon.custom_minimum_size = Vector2(24, 24)
@@ -199,6 +199,7 @@ func _process(delta: float) -> void:
 		stock_labels[k].text = str(Game.stock.get(k, 0))
 	stock_labels["food"].tooltip_text = "Food: %s\nCooked meals go further and cheer people up." % Game.food_breakdown()
 	stock_labels["wood"].tooltip_text = "Logs: for building. Split at a woodshed's chopping block to make firewood."
+	stock_labels["tools"].tooltip_text = "Tools: axes, saws, hoes and hammers. Each settler carries a set; it wears out with work. Without tools, work goes about a third slower. The workshop keeps %d spare." % Game.tools_target
 	stock_labels["firewood"].tooltip_text = "Firewood: split logs that burn in fires and for cooking. Keeping %d split (Zones tab)." % Game.firewood_target
 	_refresh_build()
 	if dock_pages["Research"].visible:
@@ -549,8 +550,9 @@ func _build_dock(root: Control) -> void:
 	grid.columns = 2
 	bp.add_child(grid)
 	var items := [["tent", "Tent"], ["fire", "Fire pit"], ["cabin", "Log cabin"], ["field", "Field"],
-		["woodshed", "Woodshed"], ["well", "Well"], ["workbench", "Workbench"], ["warehouse", "Warehouse"],
-		["rack", "Drying rack"]]
+		["woodshed", "Woodshed"], ["well", "Well"], ["study", "Study"], ["workshop", "Workshop"],
+		["warehouse", "Warehouse"], ["rack", "Drying rack"], ["dock", "Fishing dock"], ["post", "Trading post"],
+		["hall", "Mess hall"], ["church", "Church"], ["cemetery", "Cemetery"]]
 	for it in items:
 		var key: String = it[0]
 		var c: Dictionary = world.COSTS[key]
@@ -662,7 +664,7 @@ func _build_dock(root: Control) -> void:
 
 	# Research
 	var rp: VBoxContainer = dock_pages["Research"]
-	rp.add_child(_heading("Research: settlers work on it at a workbench. Click a tech to research it next."))
+	rp.add_child(_heading("Research: settlers work on it at a study. Click a tech to research it next."))
 	research_box = VBoxContainer.new()
 	rp.add_child(research_box)
 
@@ -707,10 +709,10 @@ func _rebuild_research() -> void:
 	research_key = key
 	for c in research_box.get_children():
 		c.free()
-	if world.has_built("workbench") == 0:
+	if world.has_built("study") == 0:
 		var w := _rich(true)
 		w.custom_minimum_size = Vector2(520, 0)
-		w.text = "[color=#8a3020]Build a workbench first.[/color] Anyone with Research in their priorities works there when they're free."
+		w.text = "[color=#8a3020]Build a study first.[/color] Anyone with Research in their priorities works there when they're free."
 		research_box.add_child(w)
 	for tier in [1, 2, 3]:
 		var row := HBoxContainer.new()

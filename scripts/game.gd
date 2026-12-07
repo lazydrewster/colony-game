@@ -24,9 +24,10 @@ const TRAITS := {
 	"Gloomy": "Mood is a little lower.",
 	"Night owl": "Goes to bed late, rises late.",
 }
-const GIVEN := ["Ada", "Tomas", "Elin", "Bram", "Wren", "Hollis", "Mara", "Jory", "Sefa", "Odo",
-	"Ilse", "Corin", "Nell", "Ansel", "Tilde", "Rook", "Petra", "Lev", "Maud", "Edric",
-	"Brin", "Isolde", "Garret", "Fen", "Rosalind", "Silas", "Hedda", "Oren", "Lina", "Caspar"]
+const GIVEN_F := ["Ada", "Elin", "Wren", "Mara", "Sefa", "Ilse", "Nell", "Tilde", "Petra", "Maud",
+	"Brin", "Isolde", "Rosalind", "Hedda", "Lina"]
+const GIVEN_M := ["Tomas", "Bram", "Hollis", "Jory", "Odo", "Corin", "Ansel", "Rook", "Lev", "Edric",
+	"Garret", "Fen", "Silas", "Oren", "Caspar"]
 const SUR_A := ["Ash", "Thorn", "Mill", "Fen", "Hart", "Brook", "Wex", "Cold", "Marl", "Rye", "Stone", "Haw"]
 const SUR_B := ["ford", "well", "wick", "by", "ley", "more", "ton", "hurst", "dale", "croft", "low", "mere"]
 
@@ -51,8 +52,9 @@ const ARCHETYPES := {
 var world_seed: int = 0
 var sites: Array = []              # generated landing sites
 var site: Dictionary = {}          # chosen site
-var roster: Array = []             # 14 candidates
-var chosen: Array = []             # the 8 picked settler dictionaries
+var roster: Array = []             # 10 candidates on the ship's roll
+var chosen: Array = []             # settlers in the colony (5 at landfall, more arrive later)
+const START_CREW := 5
 
 var time_of_day := START_HOUR      # hours 0..24
 var day := 1
@@ -60,7 +62,8 @@ var speed_level := 1
 var prev_speed_level := 1
 var game_over := false
 
-var stock := {"food": 0, "wood": 0, "firewood": 0, "furs": 0}
+var stock := {"food": 0, "wood": 0, "firewood": 0, "furs": 0, "tools": 0}
+var tools_target := 3             # spare tools the workshop keeps ready
 var log_lines: Array = []
 var stats := {}                  # totals by source, for tuning
 var food_kinds := {}
@@ -83,6 +86,8 @@ const CROPS := {
 const TECHS := {
 	"storehouse": {"name": "Storehouses", "cost": 20.0, "needs": [], "tier": 1,
 		"unlocks": "Warehouse: keeps food safe from spoilage and damp."},
+	"fishing": {"name": "Fishing", "cost": 16.0, "needs": [], "tier": 1,
+		"unlocks": "Fishing dock: steady food from the sea."},
 	"drying": {"name": "Drying and smoking", "cost": 16.0, "needs": [], "tier": 1,
 		"unlocks": "Drying rack: each deer gives 2 more food."},
 	"garden": {"name": "Kitchen gardens", "cost": 20.0, "needs": [], "tier": 1,
@@ -91,6 +96,12 @@ const TECHS := {
 		"unlocks": "Felling and splitting go 25% faster."},
 	"hearth": {"name": "Hearth cooking", "cost": 16.0, "needs": [], "tier": 1,
 		"unlocks": "Each pot cooked at the fire makes 2 more meals."},
+	"trade": {"name": "Company trade", "cost": 20.0, "needs": [], "tier": 1,
+		"unlocks": "Trading post: trade with the Company ship when she calls."},
+	"commons": {"name": "Common hall", "cost": 30.0, "needs": ["hearth"], "tier": 2,
+		"unlocks": "Mess hall: eat together for a bigger mood lift."},
+	"faith": {"name": "Parish", "cost": 28.0, "needs": [], "tier": 2,
+		"unlocks": "Church and cemetery: a weekly service, and a proper place to mourn."},
 	"timber": {"name": "Timber framing", "cost": 36.0, "needs": ["storehouse"], "tier": 2,
 		"unlocks": "Upgrade log cabins to timber houses: sleeps 6, warmest."},
 	"mill": {"name": "Milling", "cost": 0.0, "needs": ["garden", "timber"], "tier": 2, "later": true,
@@ -170,7 +181,7 @@ func raw_food() -> int:
 
 
 const FOOD_NAMES := {"stores": "ship's stores", "berries": "berries", "meat": "meat", "wheat": "wheat",
-	"potatoes": "potatoes", "beans": "beans", "cabbage": "cabbage", "meals": "cooked meals"}
+	"potatoes": "potatoes", "beans": "beans", "cabbage": "cabbage", "meals": "cooked meals", "fish": "fish"}
 
 
 func food_breakdown() -> String:
@@ -195,7 +206,7 @@ func new_world(seed_value: int = -1) -> void:
 	day = 1
 	speed_level = 1
 	game_over = false
-	stock = {"food": 0, "wood": 0, "firewood": 0, "furs": 0}
+	stock = {"food": 0, "wood": 0, "firewood": 0, "furs": 0, "tools": 2}
 	food_kinds = {}
 	research = {"done": [], "current": "storehouse", "progress": {}}
 	log_lines.clear()
@@ -227,10 +238,12 @@ func _generate_roster() -> void:
 	roster.clear()
 	var used := {}
 	var skill_cycle := SKILLS.duplicate()
-	for i in 14:
-		var given: String = GIVEN[rng.randi_range(0, GIVEN.size() - 1)]
+	for i in 10:
+		var female := rng.randf() < 0.45
+		var names: Array = GIVEN_F if female else GIVEN_M
+		var given: String = names[rng.randi_range(0, names.size() - 1)]
 		while used.has(given):
-			given = GIVEN[rng.randi_range(0, GIVEN.size() - 1)]
+			given = names[rng.randi_range(0, names.size() - 1)]
 		used[given] = true
 		var sur: String = SUR_A[rng.randi_range(0, SUR_A.size() - 1)] + SUR_B[rng.randi_range(0, SUR_B.size() - 1)]
 		# guarantee every skill appears at least twice in the roster
@@ -253,8 +266,39 @@ func _generate_roster() -> void:
 			"trait": traits[rng.randi_range(0, traits.size() - 1)],
 			"skin": Color.from_hsv(rng.randf_range(0.04, 0.09), rng.randf_range(0.25, 0.6), rng.randf_range(0.35, 0.95)),
 			"hair": Color.from_hsv(rng.randf_range(0.02, 0.12), rng.randf_range(0.2, 0.8), rng.randf_range(0.1, 0.8)),
-			"height": rng.randf_range(0.92, 1.08),
+			"height": rng.randf_range(0.92, 1.08) * (0.95 if female else 1.0),
+			"female": female,
 		})
+
+
+func auto_crew(n: int = START_CREW) -> Array:
+	## A balanced crew: cover the most needed skills first, taking the best at each.
+	var order := ["Building", "Farming", "Woodcutting", "Hunting", "Cooking", "Foraging", "Research", "Scouting"]
+	var picked: Array = []
+	for sk in order:
+		if picked.size() >= n:
+			break
+		var covered := false
+		for i in picked:
+			if sk in roster[i]["skills"]:
+				covered = true
+		if covered:
+			continue
+		var best := -1
+		for i in roster.size():
+			if i in picked:
+				continue
+			if best < 0 or int(roster[i]["levels"][sk]) > int(roster[best]["levels"][sk]):
+				best = i
+		if best >= 0:
+			picked.append(best)
+	var j := 0
+	while picked.size() < n and j < roster.size():
+		if not j in picked:
+			picked.append(j)
+		j += 1
+	picked.sort()
+	return picked
 
 
 static func skill_word(level: int) -> String:

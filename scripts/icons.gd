@@ -42,22 +42,28 @@ static func _draw(img: Image, kind: String, s: float) -> void:
 			_line(img, Vector2(0.5, 0.26) * s, Vector2(0.55, 0.1) * s, s * 0.06, BARK_D)
 			_leaf(img, Vector2(0.56, 0.16) * s, Vector2(0.8, 0.12) * s, s * 0.09, GREEN, o)
 		"wood":
-			# a log seen from the side, end grain and rings toward you
-			_line(img, Vector2(0.14, 0.7) * s, Vector2(0.72, 0.36) * s, s * 0.34 + o * 2.0, INK)
-			_line(img, Vector2(0.14, 0.7) * s, Vector2(0.72, 0.36) * s, s * 0.34, BARK)
-			for k in 3:
-				var off := (k - 1) * 0.08
-				_line(img, Vector2(0.2 + off * 0.5, 0.62 + off) * s, Vector2(0.5 + off * 0.5, 0.45 + off) * s, s * 0.025, BARK_D)
-			_disc(img, Vector2(0.72, 0.36) * s, s * 0.19 + o, INK)
-			_disc(img, Vector2(0.72, 0.36) * s, s * 0.19, WOOD)
-			_ring(img, Vector2(0.72, 0.36) * s, s * 0.12, s * 0.018, WOOD_D)
-			_ring(img, Vector2(0.72, 0.36) * s, s * 0.06, s * 0.018, WOOD_D)
-			_disc(img, Vector2(0.72, 0.36) * s, s * 0.02, WOOD_D)
+			# logs: a pyramid of long trunks seen from the end, bark running back behind them
+			var ends := [Vector2(0.45, 0.5), Vector2(0.27, 0.76), Vector2(0.6, 0.76)]
+			var back := Vector2(0.26, -0.24)
+			for e in ends:
+				_line(img, e * s, (e + back) * s, s * 0.3 + o * 2.0, INK)
+			for e in ends:
+				_line(img, e * s, (e + back) * s, s * 0.3, BARK)
+				_line(img, (e + Vector2(0.06, -0.12)) * s, (e + back + Vector2(0.06, -0.12)) * s, s * 0.02, BARK_D)
+			for e in ends:
+				_disc(img, e * s, s * 0.15 + o, INK)
+				_disc(img, e * s, s * 0.15, WOOD)
+				_ring(img, e * s, s * 0.09, s * 0.016, WOOD_D)
+				_disc(img, e * s, s * 0.02, WOOD_D)
 		"firewood":
-			# split wedges stacked, pale inside faces and a strip of bark
-			for w in [[Vector2(0.3, 0.78), 1.0], [Vector2(0.7, 0.78), 1.0], [Vector2(0.5, 0.48), 1.0]]:
-				_wedge(img, w[0] * s, s * 0.22, o)
-			_flame(img, Vector2(0.82, 0.3) * s, s * 0.13, o)
+			# firewood: short split pieces leaning together under a big flame
+			_flame(img, Vector2(0.5, 0.36) * s, s * 0.26, o)
+			_line(img, Vector2(0.14, 0.9) * s, Vector2(0.62, 0.62) * s, s * 0.13 + o * 2.0, INK)
+			_line(img, Vector2(0.14, 0.9) * s, Vector2(0.62, 0.62) * s, s * 0.13, WOOD)
+			_line(img, Vector2(0.86, 0.9) * s, Vector2(0.38, 0.62) * s, s * 0.13 + o * 2.0, INK)
+			_line(img, Vector2(0.86, 0.9) * s, Vector2(0.38, 0.62) * s, s * 0.13, WOOD)
+			_line(img, Vector2(0.84, 0.88) * s, Vector2(0.4, 0.64) * s, s * 0.04, BARK)
+			_wedge(img, Vector2(0.5, 0.86) * s, s * 0.15, o)
 		"furs":
 			var hide := Color(0.7, 0.53, 0.33)
 			_poly(img, _scale([Vector2(0.5, 0.12), Vector2(0.72, 0.2), Vector2(0.9, 0.16), Vector2(0.82, 0.45), Vector2(0.88, 0.82), Vector2(0.64, 0.74), Vector2(0.5, 0.92), Vector2(0.36, 0.74), Vector2(0.12, 0.82), Vector2(0.18, 0.45), Vector2(0.1, 0.16), Vector2(0.28, 0.2)], s), hide, o)
@@ -147,7 +153,58 @@ static func _draw(img: Image, kind: String, s: float) -> void:
 			_line(img, Vector2(0.28, 0.8) * s, Vector2(0.72, 0.68) * s, s * 0.08, BARK)
 			_line(img, Vector2(0.28, 0.68) * s, Vector2(0.72, 0.8) * s, s * 0.08, BARK_D)
 			_flame(img, Vector2(0.5, 0.42) * s, s * 0.3, o)
-		"workbench":
+		"tools":
+			# a saw and a hammer crossed
+			_poly(img, _scale([Vector2(0.12, 0.78), Vector2(0.7, 0.2), Vector2(0.8, 0.3), Vector2(0.24, 0.88)], s), Color(0.74, 0.76, 0.8), o)
+			for k in 6:
+				var t := 0.15 + k * 0.1
+				_line(img, Vector2(0.12 + t * 0.58 + 0.02, 0.78 - t * 0.58 + 0.02) * s, Vector2(0.12 + t * 0.58 + 0.05, 0.78 - t * 0.58 + 0.06) * s, s * 0.02, INK)
+			_box(img, Vector2(0.68, 0.12) * s, Vector2(0.9, 0.32) * s, BARK, o)
+			_line(img, Vector2(0.86, 0.86) * s, Vector2(0.3, 0.3) * s, s * 0.07 + o * 2.0, INK)
+			_line(img, Vector2(0.86, 0.86) * s, Vector2(0.3, 0.3) * s, s * 0.07, WOOD_D)
+			_poly(img, _scale([Vector2(0.14, 0.3), Vector2(0.3, 0.14), Vector2(0.46, 0.3), Vector2(0.3, 0.46)], s), Color(0.45, 0.46, 0.5), o)
+		"study":
+			_house(img, s, 0.12, 0.88, 0.42, o, true, false)
+			# an open book on the step
+			_poly(img, _scale([Vector2(0.06, 0.82), Vector2(0.24, 0.86), Vector2(0.24, 0.98), Vector2(0.06, 0.94)], s), Color(0.96, 0.92, 0.8), o * 0.6)
+			_poly(img, _scale([Vector2(0.42, 0.82), Vector2(0.24, 0.86), Vector2(0.24, 0.98), Vector2(0.42, 0.94)], s), Color(0.9, 0.85, 0.72), o * 0.6)
+		"dock":
+			_box(img, Vector2(0.0, 0.66) * s, Vector2(1.0, 1.0) * s, Color(0.45, 0.62, 0.72), 0.0)
+			for k in 4:
+				_line(img, Vector2(0.18 + k * 0.22, 0.56) * s, Vector2(0.18 + k * 0.22, 0.92) * s, s * 0.06, BARK_D)
+			_box(img, Vector2(0.06, 0.48) * s, Vector2(0.94, 0.6) * s, WOOD, o)
+			for k in 6:
+				_line(img, Vector2(0.12 + k * 0.15, 0.48) * s, Vector2(0.12 + k * 0.15, 0.6) * s, s * 0.015, WOOD_D)
+			# a fish hanging from a rod
+			_line(img, Vector2(0.3, 0.48) * s, Vector2(0.78, 0.08) * s, s * 0.03, BARK)
+			_line(img, Vector2(0.78, 0.08) * s, Vector2(0.78, 0.26) * s, s * 0.012, INK)
+			_fish(img, Vector2(0.78, 0.33) * s, s * 0.11, o)
+		"fish":
+			_fish(img, Vector2(0.5, 0.5) * s, s * 0.3, o)
+		"hall":
+			_house(img, s, 0.04, 0.96, 0.4, o, true, true)
+		"church":
+			_box(img, Vector2(0.16, 0.48) * s, Vector2(0.84, 0.92) * s, Color(0.88, 0.84, 0.74), o)
+			_poly(img, _scale([Vector2(0.5, 0.24), Vector2(0.9, 0.5), Vector2(0.1, 0.5)], s), ROOF, o)
+			_box(img, Vector2(0.4, 0.16) * s, Vector2(0.6, 0.34) * s, Color(0.88, 0.84, 0.74), o)
+			_poly(img, _scale([Vector2(0.5, 0.0), Vector2(0.62, 0.18), Vector2(0.38, 0.18)], s), ROOF, o)
+			_box(img, Vector2(0.42, 0.68) * s, Vector2(0.58, 0.92) * s, Color(0.3, 0.2, 0.12), o * 0.7)
+			_box(img, Vector2(0.46, 0.52) * s, Vector2(0.54, 0.62) * s, Color(0.3, 0.4, 0.5), o * 0.5)
+		"cemetery":
+			for k in 7:
+				_line(img, Vector2(0.06 + k * 0.148, 0.62) * s, Vector2(0.06 + k * 0.148, 0.94) * s, s * 0.05, Color(0.85, 0.8, 0.68))
+			_line(img, Vector2(0.04, 0.72) * s, Vector2(0.96, 0.72) * s, s * 0.035, WOOD_D)
+			for c in [Vector2(0.3, 0.3), Vector2(0.7, 0.36)]:
+				_line(img, (c + Vector2(0, -0.2)) * s, (c + Vector2(0, 0.3)) * s, s * 0.07 + o * 2.0, INK)
+				_line(img, (c + Vector2(-0.12, -0.06)) * s, (c + Vector2(0.12, -0.06)) * s, s * 0.07 + o * 2.0, INK)
+				_line(img, (c + Vector2(0, -0.2)) * s, (c + Vector2(0, 0.3)) * s, s * 0.07, WOOD)
+				_line(img, (c + Vector2(-0.12, -0.06)) * s, (c + Vector2(0.12, -0.06)) * s, s * 0.07, WOOD)
+		"post":
+			_house(img, s, 0.08, 0.76, 0.46, o, false, false)
+			_line(img, Vector2(0.88, 0.94) * s, Vector2(0.88, 0.06) * s, s * 0.04, BARK_D)
+			_box(img, Vector2(0.6, 0.06) * s, Vector2(0.86, 0.22) * s, Color(0.15, 0.3, 0.55), o * 0.6)
+			_box(img, Vector2(0.6, 0.12) * s, Vector2(0.86, 0.16) * s, Color(0.85, 0.8, 0.7), 0.0)
+		"workshop":
 			_box(img, Vector2(0.06, 0.42) * s, Vector2(0.94, 0.54) * s, WOOD, o)
 			_line(img, Vector2(0.14, 0.54) * s, Vector2(0.14, 0.92) * s, s * 0.07, BARK_D)
 			_line(img, Vector2(0.86, 0.54) * s, Vector2(0.86, 0.92) * s, s * 0.07, BARK_D)
@@ -258,6 +315,18 @@ static func _house(img: Image, s: float, x0: float, x1: float, roof_y: float, o:
 		_box(img, Vector2(0.58, 0.62) * s, Vector2(0.74, 0.92) * s, Color(0.3, 0.2, 0.12), o * 0.7)
 		_box(img, Vector2(0.26, 0.6) * s, Vector2(0.42, 0.74) * s, Color(1.0, 0.85, 0.45), o * 0.7)
 		_line(img, Vector2(0.34, 0.6) * s, Vector2(0.34, 0.74) * s, s * 0.015, INK)
+
+
+static func _fish(img: Image, c: Vector2, r: float, o: float) -> void:
+	var col := Color(0.55, 0.62, 0.68)
+	var body := []
+	for k in 12:
+		var a := TAU * k / 12.0
+		body.append(c + Vector2(cos(a) * r, sin(a) * r * 0.45))
+	_poly(img, [c + Vector2(r * 0.8, 0), c + Vector2(r * 1.45, -r * 0.45), c + Vector2(r * 1.45, r * 0.45)], col.darkened(0.15), o)
+	_poly(img, body, col, o)
+	_disc(img, c + Vector2(-r * 0.55, -r * 0.08), r * 0.1, INK)
+	_line(img, c + Vector2(-r * 0.3, -r * 0.4), c + Vector2(-r * 0.3, r * 0.4), r * 0.06, col.darkened(0.25))
 
 
 static func _wedge(img: Image, c: Vector2, r: float, o: float) -> void:

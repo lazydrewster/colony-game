@@ -4,13 +4,14 @@ extends Node3D
 const E := preload("res://scripts/entities.gd")
 const M := preload("res://scripts/models.gd")
 
-const WORK_TYPES := ["Haul", "Build", "Chop", "Forage", "Hunt", "Farm", "Cook", "Research", "Scout"]
-const WORK_SKILL := {"Build": "Building", "Chop": "Woodcutting", "Forage": "Foraging",
+const WORK_TYPES := ["Haul", "Build", "Chop", "Forage", "Hunt", "Fish", "Farm", "Cook", "Craft", "Research", "Scout"]
+const TOOL_WORK := ["Build", "Chop", "Farm", "Craft"]   # slower without tools, and wears them
+const WORK_SKILL := {"Build": "Building", "Chop": "Woodcutting", "Forage": "Foraging", "Fish": "Hunting", "Craft": "Building",
 	"Hunt": "Hunting", "Farm": "Farming", "Cook": "Cooking", "Research": "Research", "Scout": "Scouting"}
 const ROLE_COLORS := {
-	"Woodcutting": Color(0.7, 0.2, 0.15), "Building": Color(0.75, 0.55, 0.2), "Farming": Color(0.45, 0.6, 0.2),
-	"Hunting": Color(0.35, 0.3, 0.2), "Foraging": Color(0.55, 0.25, 0.5), "Scouting": Color(0.2, 0.4, 0.65),
-	"Cooking": Color(0.85, 0.82, 0.72), "Research": Color(0.3, 0.3, 0.45),
+	"Woodcutting": Color(0.58, 0.22, 0.17), "Building": Color(0.64, 0.49, 0.24), "Farming": Color(0.41, 0.5, 0.23),
+	"Hunting": Color(0.35, 0.3, 0.2), "Foraging": Color(0.46, 0.28, 0.42), "Scouting": Color(0.26, 0.38, 0.52),
+	"Cooking": Color(0.8, 0.77, 0.68), "Research": Color(0.3, 0.3, 0.42),
 }
 const WALK_SPEED := 32.0   # metres per game hour
 
@@ -46,6 +47,8 @@ var select_ring: MeshInstance3D
 func setup(w: Node, d: Dictionary) -> void:
 	world = w
 	data = d
+	if not data.has("tool"):
+		data["tool"] = 0.5 + float(hash(d["name"]) % 50) / 100.0   # the tools they came with
 	name = d["name"].replace(" ", "_")
 	set_main_job("")
 	_build_model()
@@ -88,13 +91,29 @@ func skill_mult(work: String) -> float:
 	var m := 0.4 + work_level(work) * 0.06 if WORK_SKILL.has(work) else 1.0
 	if injured_hours > 0.0:
 		m *= 0.5
+	if work in TOOL_WORK and not has_tools():
+		m *= 0.7
 	return m
+
+
+func has_tools() -> bool:
+	return float(data.get("tool", 0.0)) > 0.0
+
+
+func wear_tools(work: String, hours: float) -> void:
+	## Tools wear with use: a set lasts roughly a week of steady work.
+	if not work in TOOL_WORK or not has_tools():
+		return
+	data["tool"] = float(data["tool"]) - hours * 0.012
+	if not has_tools():
+		Game.post("%s's tools are worn out. Work goes slower until they get a new set%s." % [data["name"], "" if Game.stock.get("tools", 0) > 0 else " (none in store: build a workshop)"], "warn")
 
 
 func practice(work: String, hours: float) -> void:
 	## Skills grow with use; each level takes longer than the last.
 	if not WORK_SKILL.has(work):
 		return
+	wear_tools(work, hours)
 	var sk: String = WORK_SKILL[work]
 	var lv := level(sk)
 	if lv >= 20:
@@ -122,7 +141,7 @@ func _build_model() -> void:
 	var boots := Color(0.2, 0.14, 0.1)
 	var leather := Color(0.32, 0.21, 0.12)
 	var h: float = data["height"]
-	var female := r.randf() < 0.45
+	var female: bool = data.get("female", r.randf() < 0.45)
 	body = Node3D.new()
 	add_child(body)
 	# pelvis joins the legs to the body
@@ -476,9 +495,11 @@ func move_to(p: Vector3, hours: float, reach := 1.2) -> bool:
 		spd *= clampf(1.0 - rise * 1.2, 0.35, 1.0)
 	if world.terrain.in_stream(position.x, position.z):
 		spd *= 0.5
+	spd *= 1.0 + 0.35 * world.path_at(position)    # worn paths are quicker going
 	var step := minf(spd * hours, dist - reach * 0.5)
 	position += flat.normalized() * step
-	position.y = maxf(world.terrain.height_at(position.x, position.z), 0.0)
+	world.tread(position, step)
+	position.y = maxf(maxf(world.terrain.height_at(position.x, position.z), 0.0), world.deck_at(position))
 	var look := Vector3(p.x, position.y, p.z)
 	if look.distance_to(position) > 0.1:
 		var target_yaw := atan2(flat.x, flat.z)
@@ -550,8 +571,19 @@ func _run_task(hours: float) -> bool:
 			return true
 		"eat":
 			activity = "Going to eat"
-			var fs: Node = world.store_for("food", position)
-			if move_to(fs.door_point() if fs else world.stockpile.global_position, hours, 1.0 if fs else 2.5):
+			if not task.has("hall"):
+				var h0: Node = world.nearest_built("hall", position) if Game.food_kinds.get("meals", 0) > 0 else null
+				task["hall"] = h0 if h0 and h0.position.distance_to(position) < 90.0 else null
+			var hall: Node = task["hall"] if is_instance_valid(task["hall"]) else null
+			var fs: Node = hall if hall else world.store_for("food", position)
+			if hall:
+				activity = "Going to the mess hall"
+				if not task.get("inside", false):
+					if move_to(hall.door_point(), hours, 0.6):
+						task["inside"] = true
+						visible = false
+					return true
+			if hall or move_to(fs.door_point() if fs else world.stockpile.global_position, hours, 1.0 if fs else 2.5):
 				task["t"] = task.get("t", 0.0) + hours
 				activity = "Eating"
 				if task["t"] >= 0.5:
@@ -561,10 +593,14 @@ func _run_task(hours: float) -> bool:
 						food = 1.0
 						if k == "meals":
 							add_thought("Ate a hot meal", 4, 10.0)
+							if hall:
+								add_thought("Ate with everyone at the mess hall", 4, 14.0)
 						else:
 							add_thought("Ate raw %s" % Game.FOOD_NAMES.get(k, "food"), -1, 8.0)
 					else:
 						add_thought("Went hungry: stores empty", -10, 12.0)
+					if task.get("inside", false):
+						visible = true
 					task = {}
 				return false
 			return true
@@ -610,7 +646,7 @@ func _run_task(hours: float) -> bool:
 				return false
 			return true
 		"research":
-			activity = "Walking to the workbench"
+			activity = "Walking to the study"
 			if move_to(tgt.global_position + Vector3(0, 0, 1.3), hours, 0.6):
 				face(tgt.global_position)
 				var cur: String = Game.research["current"]
@@ -770,6 +806,86 @@ func _run_task(hours: float) -> bool:
 					_done()
 				elif task["t"] > 3.0:
 					_done()   # give others a chance; re-pick
+				return false
+			return true
+		"get_tool":
+			activity = "Fetching a new set of tools"
+			var shop: Node = world.nearest_built("workshop", position)
+			if move_to(shop.global_position + Vector3(0, 0, 1.4) if shop else world.stockpile.global_position, hours, 1.4 if shop else 2.5):
+				if Game.stock.get("tools", 0) > 0:
+					Game.stock.tools -= 1
+					data["tool"] = 1.0
+				task = {}
+				return false
+			return true
+		"craft":
+			activity = "Walking to the workshop"
+			if move_to(tgt.global_position + Vector3(0, 0, 1.3), hours, 0.7):
+				face(tgt.global_position)
+				if not task.get("paid", false):
+					if Game.stock.wood < 2:
+						_done()
+						return false
+					Game.stock.wood -= 2
+					task["paid"] = true
+				activity = "Making tools at the workshop"
+				working_anim = true
+				task["t"] = task.get("t", 0.0) + hours * skill_mult("Craft")
+				practice("Craft", hours)
+				if task["t"] >= 2.5:
+					Game.stock["tools"] = Game.stock.get("tools", 0) + 1
+					Game.stats["tools"] = Game.stats.get("tools", 0) + 1
+					_done()
+				return false
+			return true
+		"fish":
+			if carrying.is_empty():
+				activity = "Walking to the fishing dock"
+				var end: Vector3 = tgt.global_transform * Vector3(0.4, 0.8, 3.6)
+				if move_to(end, hours, 0.8):
+					position.y = end.y
+					face(tgt.global_transform * Vector3(0.4, 0.8, 8.0))
+					activity = "Fishing off the dock"
+					working_anim = true
+					task["t"] = task.get("t", 0.0) + hours * skill_mult("Fish")
+					practice("Fish", hours)
+					if task["t"] >= 2.5:
+						if tgt.reserved_by == self:
+							tgt.reserved_by = null
+						_carry("fish", "food", 3 + (1 if level("Hunting") >= 13 else 0), Color(0.55, 0.62, 0.68))
+						carrying["food"] = "fish"
+					return false
+				return true
+			activity = "Carrying fish to %s" % world.store_name("food")
+			if _deposit_at_stockpile(hours):
+				task = {}
+				return false
+			return true
+		"worship":
+			activity = "Going to the service"
+			if _go_inside(tgt, hours, 1.0):
+				add_thought("Went to the service at the church", 5, 100.0)
+				data["worshipped"] = Game.day
+				task = {}
+				return false
+			if not visible:
+				activity = "At the church service"
+			return true
+		"dismantle":
+			activity = "Walking to the %s" % tgt.label.to_lower()
+			if not tgt.dismantle:
+				_done()
+				return false
+			if move_to(tgt.global_position, hours, maxf(tgt.footprint.x, tgt.footprint.y) * 0.6 + 0.4):
+				face(tgt.global_position)
+				activity = "Taking down the %s" % tgt.label.to_lower()
+				working_anim = true
+				tgt.dismantle_progress += hours * skill_mult("Build")
+				practice("Build", hours)
+				tgt.set_build_fraction(1.0 - tgt.dismantle_progress / (tgt.work_needed * 0.35))
+				if tgt.dismantle_progress >= tgt.work_needed * 0.35:
+					_done()
+					world.finish_dismantle(tgt)
 				return false
 			return true
 		"forage":

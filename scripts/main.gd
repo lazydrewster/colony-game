@@ -15,12 +15,14 @@ func _ready() -> void:
 			seed_value = int(a.substr(7))
 	Game.new_world(seed_value)
 	if "--autoplay" in args or "--quickstart" in args:
-		# skip the map: pick the first site and the first eight settlers
+		# skip the map: pick the first site and a balanced crew
 		Game.site = Game.sites[0]
 		for a in args:
 			if a.begins_with("--site="):
 				Game.site = Game.sites[int(a.substr(7))]
-		Game.chosen = Game.roster.slice(0, 8)
+		Game.chosen = []
+		for i in Game.auto_crew():
+			Game.chosen.append(Game.roster[i])
 		start_world()
 	else:
 		show_map()

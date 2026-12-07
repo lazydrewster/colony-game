@@ -18,23 +18,24 @@ static func make(parent: Node, data: Dictionary, px := 128) -> ViewportTexture:
 	e.background_mode = Environment.BG_CLEAR_COLOR
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color(0.95, 0.9, 0.85)
-	e.ambient_light_energy = 0.55
+	e.ambient_light_energy = 0.4
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.environment = e
 	vp.add_child(env)
 	var sun := DirectionalLight3D.new()
 	sun.rotation = Vector3(-0.6, 0.5, 0)
-	sun.light_energy = 1.0
+	sun.light_energy = 0.85
 	vp.add_child(sun)
 	var s := Settler.new()
 	s.setup(null, data)
 	s.set_process(false)
 	vp.add_child(s)
+	s.rotation.y = 0.35
 	var h: float = data["height"]
 	var cam := Camera3D.new()
-	cam.fov = 26.0
-	cam.position = Vector3(0.25, 1.62 * h, 1.25)
+	cam.fov = 28.0
+	cam.position = Vector3(0.15, 1.6 * h, 1.75)
 	vp.add_child(cam)
-	cam.look_at(Vector3(0, 1.5 * h, 0))
+	cam.look_at(Vector3(0, 1.47 * h, 0))
 	cam.current = true
 	return vp.get_texture()
